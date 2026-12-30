@@ -1238,7 +1238,7 @@ void armarOmnisphere (const juce::File& carpeta)
     fabrica.createDirectory();
     sonidos::archivoDeLista (carpeta).getParentDirectory().createDirectory();
 
-    const auto archivo = [] (const juce::String& nombre) { return "<FILE name=\"" + nombre + "\" offset=\"12\" size=\"34\"/>\n"; };
+    const auto archivo = [] (const juce::String& nombre, int desde = 12) { return "<FILE name=\"" + nombre + "\" offset=\"" + juce::String (desde) + "\" size=\"34\"/>\n"; };
     const auto varios = [&] (const juce::String& prefijo, const juce::String& nombre, int cuantos)
     {
         juce::String t;
@@ -1256,6 +1256,11 @@ void armarOmnisphere (const juce::File& carpeta)
         s << indice << "</FileSystem>\n";
         for (int i = 0; i < 5000; ++i)
             s.writeByte ((char) (i * 37));
+
+        // Y luego dos sonidos como los guarda Omnisphere: con y sin su arpegiador, en 5000 y 6000.
+        for (const auto* arpegiador : { "3f800000", "0" })
+            s << (juce::String ("<AmberPart>\n<SynthEngine>\n<ARP ArpMode=\"8\"  ArpClock=\"4\"  ArpLen=\"3f800000\"  ArpOct=\"0\"  ArpOnOff=\"") + arpegiador
+                  + "\"  ArpPhase=\"0\" >\n").paddedRight (' ', 999) + "\n";
         fabrica.getChildFile (nombre + ".db").replaceWithData (s.getData(), s.getDataSize());
     };
 
@@ -1271,6 +1276,9 @@ void armarOmnisphere (const juce::File& carpeta)
     // El indice de Uno pasa de los 256 KB que se leen por vuelta.
     guardar ("Uno", bateria ("UN", 5) + dir ("Pads", dir ("Kicks", varios ("UN", "No soy kick", 3))) + archivo ("suelto.prt_omn")
                         + dir ("Drums + Perc", dir ("Kicks", archivo ("mal.mlt_omn"))), 6000);
+    guardar ("Arpegios", dir ("Drums + Perc", dir ("HiHats", archivo ("Brincos.prt_omn", 5000) + archivo ("Derecho.prt_omn", 6000))
+                                                  + dir ("Cymbals", archivo (txt ("AR \xe2\x94\x82 Various Cymbals.prt_omn"))))
+                             + dir ("Pads", dir ("Pads Lush", archivo ("Olas.prt_omn", 5000) + archivo ("Quieto.prt_omn", 6000) + archivo (txt ("AR \xe2\x94\x82 Noise Crash.prt_omn")))), 0);
     guardar ("Dos", bateria ("DO", 3) + dir ("Drums + Perc", dir ("Shakers", varios ("DO", "Shaker", 4)) + dir ("Percussion High", varios ("DO", "Conga", 4))), 0);
     guardar ("Tres", dir ("Bass Sounds", dir ("Bass Sustain", varios ("TR", "Largo", 3)) + dir ("Bass 808", varios ("TR", "Ocho", 3)) + dir ("Bass BPM", varios ("TR", "Ritmo", 3)))
                          + dir ("Hits + Bits", dir ("Zaps", varios ("TR", "Zap", 2))), 0);
@@ -1370,12 +1378,17 @@ void probarSonidos (const juce::File& carpeta)
     revisar (grupos == std::map<juce::String, int> { { "Voces", 3 }, { "Teclas", 200 }, { "Pads", 4 }, { "Efectos", 2 } } && cuenta ("Uno", Tipo::otro) == 3,
              "cuenta mal los sonidos de Otro");
 
+    // Con su arpegiador prendido, un golpe corto a veces ni suena.
+    const auto trae = [&catalogo] (const char* nombre) { return std::any_of (catalogo.begin(), catalogo.end(), [nombre] (const auto& s) { return s.corto() == nombre; }); };
+    revisar (trae ("Derecho") && trae ("Quieto") && ! trae ("Brincos") && ! trae ("Olas"), "ofrece sonidos con su arpegiador prendido");
+    revisar (cuenta ("Arpegios", Tipo::crash) == 0 && trae ("Noise Crash"), "ofrece sonidos que no se oyen con un golpe corto");
+
     const auto primerBajo = std::find_if (catalogo.begin(), catalogo.end(), [] (const auto& s) { return s.libreria == "Tres" && s.tipo == Tipo::bajo; });
     revisar (primerBajo != catalogo.end() && primerBajo->corto() == "Ocho 1", "los 808 van primero y en orden");
 
     OchoProcessor ocho;
     ocho.carpetaDeOmnisphere = omnisphere;
-    revisar (sonidos::libreriasDe (ocho.catalogo()) == juce::StringArray ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno", "Voces" }), "no ofrece todas las librerias");
+    revisar (sonidos::libreriasDe (ocho.catalogo()) == juce::StringArray ({ "Arpegios", "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno", "Voces" }), "no ofrece todas las librerias");
     revisar (! ocho.tieneSonidos (0), "sin lista no hay sonidos");
     revisar (ocho.hacerLista ({}).contains ("al menos una") && ocho.hacerLista ({ "Tres", "Voces" }).contains ("Otro") && ! archivo.existsAsFile(), "hizo una lista vacia");
     revisar (ocho.hacerLista ({ "Dos", "Uno" }).isEmpty() && archivo.existsAsFile(), "no hizo la lista");

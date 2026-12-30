@@ -1,8 +1,10 @@
 #include "Sonidos.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <string_view>
 
 using motor::Tipo;
@@ -108,11 +110,25 @@ bool clasificar (Sonido& s, const juce::String& carpeta, const juce::String& sub
     return true;
 }
 
+// Con un golpe corto, como los de la cuadrícula, estos no se oyen o casi. Medidos uno por uno
+// con Omnisphere 3.0.1 y la nota 60: los Various traen un sonido por tecla y ahí ninguno, y
+// los demás tardan en entrar.
+bool seCalla (const Sonido& s)
+{
+    static const juce::StringArray nombres { "Various Cymbals", "Various Percussion", "Reversed Granular Cymbals", "Noise Crash",
+                                             "Totem Tension Wheel", "Whoosh Lights Bend Clap", "Whoosh Lights Bender",
+                                             "Glitch Osc Perc Blip", "Glitch Oscillator Perc 2", "Raspy Shaker Pistons",
+                                             "Pushing Cabasas", "Shake 4 Quake", "Trinidad Fly-By Looper", "Threat Detection",
+                                             "Ghost of Tommy Dorsey" };
+    return s.tipo != Tipo::otro && s.tipo != Tipo::bajo && nombres.contains (s.corto().trim());
+}
+
 // Con el nombre corto ya sacado: son 30 mil para ordenar.
 struct Renglon
 {
     juce::String corto;
     Sonido sonido;
+    juce::int64 desde = 0;              // dónde empieza, contando desde el final del índice
 };
 
 void leerIndice (std::vector<Renglon>& renglones, const juce::String& libreria, std::string_view t)
@@ -136,8 +152,8 @@ void leerIndice (std::vector<Renglon>& renglones, const juce::String& libreria, 
         }
         else if (resto.substr (0, archivo.size()) == archivo && ! carpetas.empty())
         {
-            auto nombre = resto.substr (archivo.size());
-            nombre = nombre.substr (0, nombre.find ('"'));
+            const auto datos = resto.substr (archivo.size(), resto.find ('>') - archivo.size());
+            const auto nombre = datos.substr (0, datos.find ('"'));
 
             if (nombre.size() <= termina.size() || nombre.substr (nombre.size() - termina.size()) != termina)
                 continue;
@@ -150,10 +166,72 @@ void leerIndice (std::vector<Renglon>& renglones, const juce::String& libreria, 
             for (size_t n = 1; n < carpetas.size(); ++n)
                 sub.add (carpetas[n]);
 
-            if (clasificar (s, carpetas[0], sub.joinIntoString ("/")))
-                renglones.push_back ({ s.corto(), s });
+            if (! clasificar (s, carpetas[0], sub.joinIntoString ("/")) || seCalla (s))
+                continue;
+
+            Renglon renglon { s.corto(), s };
+            constexpr std::string_view offset = "offset=\"";
+
+            if (const auto n = datos.find (offset, nombre.size()); n != std::string_view::npos)
+                std::from_chars (datos.data() + n + offset.size(), datos.data() + datos.size(), renglon.desde);
+
+            renglones.push_back (std::move (renglon));
         }
     }
+}
+
+// Con su arpegiador prendido, un sonido toca su propio ritmo encima del de la cuadrícula, y
+// con un golpe corto algunos ni se oyen. Lo dice al principio de cada uno.
+bool traeArpegiador (juce::FileInputStream& entrada, juce::int64 desde)
+{
+    constexpr std::string_view marca = "ArpOnOff=\"";
+    std::array<char, 512> principio;
+
+    if (! entrada.setPosition (desde))
+        return false;
+
+    const std::string_view t (principio.data(), (size_t) juce::jmax (0, entrada.read (principio.data(), (int) principio.size())));
+    const auto n = t.find (marca);
+    return n != std::string_view::npos && t.substr (n + marca.size(), 2) != "0\"";
+}
+
+Catalogo leerLibreria (const juce::File& archivo)
+{
+    // El índice viene al principio; lo demás, varios megas, son los sonidos.
+    constexpr std::string_view fin = "</FileSystem>";
+    juce::FileInputStream entrada (archivo);
+    juce::MemoryBlock leido;
+    auto corte = std::string_view::npos;
+
+    while (corte == std::string_view::npos && leido.getSize() < 8 * 1024 * 1024)
+    {
+        const auto desde = leido.getSize() > fin.size() ? leido.getSize() - fin.size() : 0;
+
+        if (! entrada.openedOk() || entrada.readIntoMemoryBlock (leido, 256 * 1024) == 0)
+            break;
+
+        corte = std::string_view (static_cast<const char*> (leido.getData()), leido.getSize()).find (fin, desde);
+    }
+
+    if (corte == std::string_view::npos)
+        return {};
+
+    std::vector<Renglon> renglones;
+    leerIndice (renglones, archivo.getFileNameWithoutExtension(),
+                std::string_view (static_cast<const char*> (leido.getData()), corte));
+
+    const auto primero = (juce::int64) (corte + fin.size());
+    renglones.erase (std::remove_if (renglones.begin(), renglones.end(), [&] (const Renglon& r) { return traeArpegiador (entrada, primero + r.desde); }),
+                     renglones.end());
+    std::stable_sort (renglones.begin(), renglones.end(), [] (const Renglon& a, const Renglon& b)
+    {
+        return a.sonido.orden != b.sonido.orden ? a.sonido.orden < b.sonido.orden : a.corto.compareNatural (b.corto) < 0;
+    });
+
+    Catalogo suyos;
+    for (auto& renglon : renglones)
+        suyos.push_back (std::move (renglon.sonido));
+    return suyos;
 }
 
 // Si no caben todos, ceden los grupos que traen más, sacando sonidos parejo.
@@ -245,38 +323,14 @@ Catalogo leerCatalogo (const juce::File& omnisphere)
         return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0;
     });
 
+    // Todas a la vez: recién prendida la PC, una por una tardan varios segundos.
+    std::vector<std::future<Catalogo>> librerias;
     for (const auto& archivo : archivos)
-    {
-        // El índice viene al principio; lo demás, varios megas, son los sonidos.
-        constexpr std::string_view fin = "</FileSystem>";
-        juce::FileInputStream entrada (archivo);
-        juce::MemoryBlock leido;
-        auto corte = std::string_view::npos;
+        librerias.push_back (std::async (std::launch::async, [archivo] { return leerLibreria (archivo); }));
 
-        while (corte == std::string_view::npos && leido.getSize() < 8 * 1024 * 1024)
-        {
-            const auto desde = leido.getSize() > fin.size() ? leido.getSize() - fin.size() : 0;
-
-            if (! entrada.openedOk() || entrada.readIntoMemoryBlock (leido, 256 * 1024) == 0)
-                break;
-
-            corte = std::string_view (static_cast<const char*> (leido.getData()), leido.getSize()).find (fin, desde);
-        }
-
-        if (corte == std::string_view::npos)
-            continue;
-
-        std::vector<Renglon> renglones;
-        leerIndice (renglones, archivo.getFileNameWithoutExtension(),
-                    std::string_view (static_cast<const char*> (leido.getData()), corte));
-        std::stable_sort (renglones.begin(), renglones.end(), [] (const Renglon& a, const Renglon& b)
-        {
-            return a.sonido.orden != b.sonido.orden ? a.sonido.orden < b.sonido.orden : a.corto.compareNatural (b.corto) < 0;
-        });
-
-        for (auto& renglon : renglones)
-            catalogo.push_back (std::move (renglon.sonido));
-    }
+    for (auto& libreria : librerias)
+        for (auto& sonido : libreria.get())
+            catalogo.push_back (std::move (sonido));
 
     return catalogo;
 }
