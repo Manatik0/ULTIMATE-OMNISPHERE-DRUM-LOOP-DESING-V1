@@ -371,6 +371,9 @@ int OchoProcessor::pistaDePad (const juce::MidiMessage& mensaje)
         if (pads[i].load (std::memory_order_relaxed) == mensaje.getNoteNumber())
             return valor (pMute[i]) > 0.5f ? -1 : (int) i;
 
+    if (mensaje.getNoteNumber() < notaDelPatronA)
+        padSuelto = true;
+
     return -1;
 }
 
@@ -854,6 +857,30 @@ bool OchoProcessor::tieneSonidos (int pista) const
     return actual->tipos[(size_t) pista] == tipoDePista (pista) && ! actual->pistas[(size_t) pista].empty();
 }
 
+bool OchoProcessor::escribirLista (const sonidos::Lista& cual)
+{
+    const auto archivo = sonidos::archivoDeLista (carpetaDeOmnisphere);
+
+    if (! archivo.replaceWithText (cual.texto(), false, false, "\n"))
+        return false;
+
+    listaEscrita = archivo.getLastModificationTime().toMilliseconds();
+    return true;
+}
+
+bool OchoProcessor::omnisphereLeyoLaLista() const
+{
+    const auto archivo = sonidos::archivoDeLista (carpetaDeOmnisphere);
+    const auto escrita = archivo.getLastModificationTime().toMilliseconds();
+    return escrita == listaEscrita && archivo.getLastAccessTime().toMilliseconds() > escrita + 2000;
+}
+
+void OchoProcessor::reponerLista()
+{
+    if (porAbrir && sonidos::archivoDeLista (carpetaDeOmnisphere).getLastModificationTime().toMilliseconds() != listaEscrita)
+        escribirLista (*listaDeSonidos());
+}
+
 juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
 {
     const auto anterior = listaDeSonidos();
@@ -863,10 +890,8 @@ juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
         return librerias.isEmpty() ? txt ("Escoge al menos una librería.")
                                    : txt ("No traen nada para tus instrumentos. Ponle Otro a una pista: clic en su dibujo.");
 
-    const auto archivo = sonidos::archivoDeLista (carpetaDeOmnisphere);
-
-    if (! archivo.replaceWithText (nueva->texto(), false, false, "\n"))
-        return txt ("No se pudo guardar la lista en ") + archivo.getParentDirectory().getFullPathName();
+    if (! escribirLista (*nueva))
+        return txt ("No se pudo guardar la lista en ") + sonidos::archivoDeLista (carpetaDeOmnisphere).getParentDirectory().getFullPathName();
 
     {
         const juce::ScopedLock candado (candadoNombres);
@@ -1697,6 +1722,7 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
         raiz.appendChild (actual->guardar(), nullptr);
         raiz.setProperty ("libreria", libreriaElegida(), nullptr);
         raiz.setProperty ("porAbrir", porAbrir.load(), nullptr);
+        raiz.setProperty ("listaEscrita", listaEscrita.load(), nullptr);
     }
 
     for (const auto& patron : patrones)
@@ -1736,6 +1762,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     seguido = -1;
     grabando = false;
     porAbrir = (bool) raiz["porAbrir"];
+    listaEscrita = (juce::int64) raiz["listaEscrita"];
     pedirSalidas = false;       // Omnisphere ya las trae en el proyecto
     canalDeOmnisphere = juce::jmax (1, (int) raiz["canalDeOmnisphere"]);
 

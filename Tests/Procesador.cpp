@@ -865,6 +865,14 @@ void probarPads (const juce::File& archivo)
     };
 
     revisar (deCanal (tocarPad (36), 1).size() == 1, "el pad no suena antes de asignar");
+
+    // El MPK tiene otros programas y otro banco: un pad que no es de nadie lo dice.
+    enStop (ocho, { { 10, 36, true }, { 20, 72, true }, { 30, 54, false } }, 0.5, 480);
+    revisar (! ocho.padSuelto, "avisa de un pad que si toca una pista");
+    revisar (soloPrendidas (enStop (ocho, { { 10, 54, true } }, 0.5, 480)).empty() && ocho.padSuelto, "no avisa que ese pad no es de nadie");
+    esperar ([&] { return ! ocho.padSuelto; });
+    revisar (! ocho.padSuelto, "la ventana no dice que ese pad no es de nadie");
+    guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo.getSiblingFile ("pad-suelto.png"));
     pads->onClick();
     revisar (pads->getToggleState() && ocho.aprendiendo, "Pads no se pone a esperar");
     revisar (soloPrendidas (tocarPad (50)).empty(), "asignando, suena con el pad de antes");
@@ -1612,9 +1620,70 @@ void probarSonidos (const juce::File& carpeta)
             return listo != nullptr && listo->getParentComponent()->isVisible();
         };
         revisar (enLosPasos(), "al volver de Omnisphere no salen los pasos");
+
+        // Si dice que ya la abrio y no es cierto, no le cree; a la segunda si.
+        hacer->onClick();
+        revisar (panel->isVisible() && o.faltaAbrirLista(), "cree que ya abrio la lista sin que Omnisphere la leyera");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("todavia-no.png"));
         hacer->onClick();
         revisar (! panel->isVisible() && ! o.faltaAbrirLista(), "Ya la abri no cierra el panel");
         revisar (! enLosPasos(), "los pasos salen aunque ya la abrio");
+
+        // Cuando Omnisphere la lee, sigue solo: con la ventana abierta o al volver a abrirla.
+        const auto omnisphereLaLee = [&archivo] { archivo.setLastAccessTime (archivo.getLastModificationTime() + juce::RelativeTime (5.0)); };
+        const auto pasa = [] (const std::function<bool()>& listo)
+        {
+            for (int vez = 0; vez < 60 && ! listo(); ++vez)
+            {
+                juce::Thread::sleep (40);
+                juce::Timer::callPendingTimersSynchronously();
+            }
+            return listo();
+        };
+        o.hacerLista ({ "Uno" });
+        nuevos->onClick();
+        revisar (panel->isVisible() && o.faltaAbrirLista() && ! o.omnisphereLeyoLaLista(), "con otra lista no regresa a los pasos");
+        omnisphereLaLee();
+        revisar (o.omnisphereLeyoLaLista() && pasa ([&] { return ! o.faltaAbrirLista() && ! panel->isVisible(); }), "no nota que Omnisphere ya la abrio");
+        o.hacerLista ({ "Dos" });
+        omnisphereLaLee();
+        revisar (! enLosPasos() && ! o.faltaAbrirLista(), "al volver no nota que Omnisphere ya la abrio");
+
+        // Si la hace otra vez igual tambien revisa: es porque los sonidos no le cambiaban.
+        o.ponerInstrumento (7, Tipo::bajo);
+        o.hacerLista ({ "Dos" });
+        o.yaAbrioLista();
+        boton ("despues8")->onClick();
+        revisar (panel->isVisible() && hacer->getButtonText() == "Hacer la lista", "sin bajos en la lista no abre el panel");
+        hacer->onClick();
+        hacer->onClick();
+        revisar (panel->isVisible() && ! o.faltaAbrirLista(), "con la misma lista no revisa si ya la abrio");
+        omnisphereLaLee();
+        revisar (pasa ([&] { return ! panel->isVisible(); }), "con la misma lista no nota que ya la abrio");
+        o.ponerInstrumento (7, Tipo::ride);
+
+        o.hacerLista ({ "Dos", "Uno" });
+        nuevos->onClick();
+        juce::MemoryBlock estado;
+        o.getStateInformation (estado);
+        OchoProcessor copia, vecino;
+        copia.carpetaDeOmnisphere = vecino.carpetaDeOmnisphere = omnisphere;
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        omnisphereLaLee();
+        revisar (copia.faltaAbrirLista() && copia.omnisphereLeyoLaLista(), "al abrir el proyecto no reconoce su lista");
+
+        // Otro proyecto pone la suya en el mismo archivo: no cuenta, y al ensenar los pasos regresa la propia.
+        const auto propia = archivo.loadFileAsString();
+        juce::Thread::sleep (20);
+        vecino.hacerLista ({ "Uno" });
+        const auto ajena = archivo.loadFileAsString();
+        omnisphereLaLee();
+        revisar (ajena != propia && ! o.omnisphereLeyoLaLista() && vecino.omnisphereLeyoLaLista(), "confunde su lista con la de otro proyecto");
+        buscarBoton (*panel, "Cerrar")->onClick();
+        nuevos->onClick();
+        revisar (panel->isVisible() && archivo.loadFileAsString() == propia && ! o.omnisphereLeyoLaLista(), "ensena los pasos con la lista de otro proyecto");
+        o.yaAbrioLista();
+        buscarBoton (*panel, "Cerrar")->onClick();
         despues->onClick();
         const auto uno = o.sonidoDePista (0).nombre;
         const auto numeroDe = [&boton] (int pista) { return boton ("mixer" + juce::String (pista + 1)); };

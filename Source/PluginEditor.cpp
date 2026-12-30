@@ -23,6 +23,7 @@ namespace color
 {
 const Colour fondo { 0xff12131a }, panel { 0xff1b1d27 }, hueco { 0xff242734 }, huecoClaro { 0xff2d3141 };
 const Colour borde { 0xff363b4d }, texto { 0xffeceef5 }, tenue { 0xff8d94ab }, acento { 0xffffb547 };
+const Colour alerta { 0xffff8272 };
 
 const Colour pistas[numPistas] = { Colour { 0xffff6b5e }, Colour { 0xffffa14a }, Colour { 0xffffd75a },
                                    Colour { 0xff7ee081 }, Colour { 0xff45d6c0 }, Colour { 0xff56b4ff },
@@ -426,11 +427,26 @@ public:
 
     void abrir (const juce::String& motivo = {})
     {
+        ocho.reponerLista();
         ponerHecha (ocho.faltaAbrirLista() && ocho.listaDeSonidos()->tipos == ocho.tiposDePistas());
         aviso = lista ? txt ("Falta abrir tu lista en Omnisphere. Sigue los pasos y pica Ya la abrí.") : motivo;
         llenar (ocho.listaDeSonidos()->librerias);
         setVisible (true);
         toFront (false);
+    }
+
+    bool enLosPasos() const     { return isVisible() && lista; }
+
+    // Omnisphere ya la abrió. Si anda escogiendo otras librerías, no lo interrumpe.
+    void yaQuedo()
+    {
+        ocho.yaAbrioLista();
+
+        if (isVisible() && ! lista)
+            return;
+
+        setVisible (false);
+        alTerminar();
     }
 
     // Con otros instrumentos cambian las librerías que sirven.
@@ -479,8 +495,9 @@ public:
 
         y = getHeight() - 223;
         linea (cuenta, color::texto, 14.0f, true, 26);
-        linea (lista ? txt ("Lista hecha. Ahora, en Omnisphere:") : txt ("Después, en Omnisphere (una vez por proyecto):"),
-               lista ? color::acento : color::tenue, 14.0f, lista, 24);
+        linea (insistir ? txt ("Omnisphere todavía no la abre. Haz los pasos 1 a 3. Si ya los hiciste, pica otra vez.")
+                        : lista ? txt ("Lista hecha. Ahora, en Omnisphere:") : txt ("Después, en Omnisphere (una vez por proyecto):"),
+               insistir ? color::alerta : lista ? color::acento : color::tenue, 14.0f, lista, 24);
         const auto tono = lista ? color::texto : color::tenue;
         linea (txt ("1.  Clic derecho en una parte vacía de su ventana."), tono, 14.0f, false, 21);
         linea ("2.  MIDI Learn and Automation  >  Load Template.", tono, 14.0f, false, 21);
@@ -567,6 +584,7 @@ private:
     void ponerHecha (bool hecha)
     {
         lista = hecha;
+        insistir = false;
         hacer.setButtonText (hecha ? txt ("Ya la abrí") : juce::String ("Hacer la lista"));
     }
 
@@ -574,9 +592,16 @@ private:
     {
         if (lista)
         {
-            ocho.yaAbrioLista();
-            setVisible (false);
-            alTerminar();
+            // Sin abrirla, los sonidos no cambian y no hay cómo saber por qué. A la segunda
+            // le cree, por si su Windows no apunta las lecturas.
+            if (insistir || ocho.omnisphereLeyoLaLista())
+            {
+                yaQuedo();
+                return;
+            }
+
+            insistir = true;
+            repaint();
             return;
         }
 
@@ -593,7 +618,7 @@ private:
     juce::OwnedArray<juce::TextButton> librerias;
     juce::TextButton cerrar, hacer;
     juce::String aviso, cuenta;
-    bool lista = false, hayDeOtro = false;
+    bool lista = false, insistir = false, hayDeOtro = false;
 };
 
 //==============================================================================
@@ -1016,11 +1041,17 @@ public:
 
         setSize (ancho, alto);
         ponerAlDia();
+        ocho.padSuelto = false;
         startTimerHz (30);
 
         // FL cierra esta ventana al abrir la de Omnisphere: al volver, que siga en los pasos.
         if (ocho.faltaAbrirLista())
-            abrirLibrerias();
+        {
+            if (ocho.omnisphereLeyoLaLista())
+                panelDeLibrerias.yaQuedo();
+            else
+                abrirLibrerias();
+        }
     }
 
     ~Interfaz() override
@@ -1191,6 +1222,10 @@ private:
             cuadricula.repaint();
         }
 
+        // En cuanto Omnisphere la abre sigue solo, sin esperar a que lo diga.
+        if (++cuadros % 30 == 0 && (ocho.faltaAbrirLista() || panelDeLibrerias.enLosPasos()) && ocho.omnisphereLeyoLaLista())
+            panelDeLibrerias.yaQuedo();
+
         fill.setToggleState (ocho.pedirFill || ocho.fillPendiente, juce::dontSendNotification);
 
         if (mensaje.isNotEmpty() && esperaPad < 0 && juce::Time::getMillisecondCounter() - horaDelMensaje > 12000)
@@ -1221,6 +1256,9 @@ private:
 
         if (nota >= 0 && esperaPad >= 0)
             ponerPad (nota);
+
+        if (ocho.padSuelto.exchange (false) && esperaPad < 0)
+            decir (txt ("Ese pad no es de ninguna pista. En tu MPK deja apretado PROG SELECT, toca el pad 1 y que se vean en rojo. O pica Pads y asígnalos."));
 
         // Prende el dibujo de la pista que se toca y el de la que espera su pad.
         for (int i = 0; i < numPistas; ++i)
@@ -1737,6 +1775,7 @@ private:
     int cambiosVistos = -1, pasoVisto = -1, sonandoVisto = -1, elegidoVisto = -1, seccionVista = -1;
     bool menuAbierto = false;
     int esperaPad = -1;             // la pista a la que se le va a poner pad
+    int cuadros = 0;
     bool padsDeCorrido = false;
     std::array<int, numPistas> toquesVistos {};
 

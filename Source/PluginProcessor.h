@@ -90,6 +90,10 @@ public:
     // Con una lista recién hecha no se manda nada: la que Omnisphere sigue trayendo
     // podría ponerle a otra pista un sonido equivocado.
     bool faltaAbrirLista() const                                { return porAbrir; }
+    // Windows apunta cuándo se leyó cada archivo: si fue después de escribir la lista,
+    // Omnisphere ya la abrió. Por eso el plugin nunca la lee.
+    bool omnisphereLeyoLaLista() const;
+    void reponerLista();                                        // si otro proyecto puso la suya encima
     void yaAbrioLista();
     juce::String libreriaElegida() const;                       // vacío = todas las de la lista
     void elegirLibreria (const juce::String& libreria);
@@ -138,6 +142,7 @@ public:
     std::atomic<int> cambios { 0 };             // sube con cada cambio que la ventana debe pintar
     std::atomic<bool> aprendiendo { false };    // los pads no suenan: dicen cuál son en padTocado
     std::atomic<int> padTocado { -1 };
+    std::atomic<bool> padSuelto { false };      // se tocó uno que no es de ninguna pista
     std::array<std::atomic<int>, motor::numPistas> toques {};   // sube con cada golpe a mano
 
 private:
@@ -177,6 +182,7 @@ private:
     void conservarSinGenero (Foto& nueva, const Foto& anterior) const;
     std::vector<int> candidatos (const sonidos::Lista& actual, int pista) const;
     void mandarSonido (const sonidos::Lista& actual, int pista, int indice, bool probar);
+    bool escribirLista (const sonidos::Lista& cual);
     juce::String regresarSonidos (const Foto& anterior);
     int cuantasCerradas() const;
     void ponerParametro (const juce::String& idParametro, float valorReal);
@@ -204,6 +210,7 @@ private:
     std::array<std::atomic<int>, motor::numPistas> ordenes {};      // lugar en la lista; -1 = ninguna
     std::array<std::atomic<bool>, motor::numPistas> pedirPrueba {}; // que se oiga al cambiarlo
     std::atomic<bool> porAbrir { false };
+    std::atomic<juce::int64> listaEscrita { 0 };                    // hora de su archivo, para reconocerlo
     std::array<std::atomic<int>, motor::numPistas> salidas {};
     std::atomic<bool> pedirSalidas { false };                       // que se las diga todas a Omnisphere
     std::atomic<int> canalDeOmnisphere { 1 };
