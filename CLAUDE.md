@@ -1,6 +1,6 @@
-# Ocho: secuenciador de batería para FL Studio
+# Ultimate Omni Drum Design: secuenciador de batería para FL Studio
 
-"Ocho" es nombre provisional.
+Se llama **Ultimate Omni Drum Design** (decidido por Manuel el 30 de diciembre de 2026). "Ocho" fue el nombre provisional y se queda solo por dentro: la carpeta, el código, los programas de prueba, `PLUGIN_CODE` y la etiqueta "Ocho" del estado guardado. No cambies esa etiqueta ni los códigos, porque los proyectos guardados perderían sus patrones.
 
 **Para Claude Code:** si este texto te llegó pegado en el chat, crea la carpeta `%USERPROFILE%\source\repos\ocho`, guárdalo ahí completo como `CLAUDE.md` y trabaja desde esa carpeta. Después pasa la sección "Patrones por género" a `Resources/generos.json` y bórrala de aquí. Empieza por la fase 1.
 
@@ -25,6 +25,8 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Probabilidad por golpe: que a veces suene y a veces no.
 - Botón de fill: un redoble al final del compás.
 - El hi-hat varía de fuerza solo, sin clips de automatización.
+- Botón para borrar toda la cuadrícula de una vez.
+- Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -33,7 +35,7 @@ No los ha confirmado. Pregúntale cuando llegues a cada uno.
 
 - 8 espacios de patrón, de la A a la H, de 1, 2 o 4 compases de 4/4, en pasos de 1/16.
 - Todas mandan la nota 60 (C5 en FL), el tono original del sonido. Se puede cambiar por pista.
-- Trae 9 géneros como patrones base (en `Resources/generos.json`).
+- Trae 15 géneros como patrones base (en `Resources/generos.json`).
 - Dos modos:
   - **Libre**, el de fábrica: con Play suena el patrón que está en pantalla.
   - **Canción**: solo suena mientras hay una nota en el piano roll del plugin, y la nota escoge el patrón: C5 toca el A, C#5 el B, D5 el C y así hasta G5, que toca el H. Cada nota arranca el patrón desde el paso 1 y, si dura más, da vueltas. Así cada sección de la rola es un patrón de FL en el playlist.
@@ -52,6 +54,10 @@ Clic: prende o apaga. Arrastrar: pinta. Clic derecho: fuerza, probabilidad y red
 2. En la ventana de Omnisphere, el mismo lugar, **Input port**: el mismo número.
 3. En Omnisphere las partes 1 a 8 ya escuchan los canales 1 a 8 de fábrica. Live Mode y Stack Mode van apagados, porque con ellos todas las partes responden a un solo canal.
 4. Para mezclar cada sonido aparte: en el Mixer de Omnisphere todas las partes salen por OUT A de fábrica. Se reparten de OUT A a OUT H y, en el wrapper de Omnisphere, **Processing** > **Auto map outputs**.
+
+5. Así quedó en `prueba 888 - Omni Drum.flp` (30 de diciembre de 2026): Omnisphere en la pista 1 del Mixer y, con Auto map outputs, OUT A a H en las pistas 1 a 8. Snare y Clap van a BusCajas (10); los dos hats, Crash y Ride a BusPlatos (11); Kick, Tom y los dos buses a BATERIA (12), y esa al Master.
+
+FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre del `.vst3`, los proyectos guardados dicen que falta, aunque se vuelva a buscar. No lo cambies otra vez.
 
 ## Su PC (revisada el 30 de diciembre de 2026)
 
@@ -73,7 +79,7 @@ C++17, **JUCE 9.0.7** (versión fija), CMake 3.22 o más nuevo y Visual Studio 2
 git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE JUCE   # y JUCE/ en .gitignore
 cmake -B build
 cmake --build build --config Release --parallel
-# queda en build\Ocho_artefacts\Release\VST3\Ocho.vst3
+# queda en build\Ocho_artefacts\Release\VST3\Ultimate Omni Drum Design.vst3
 ```
 
 `CMakeLists.txt` de arranque:
@@ -91,7 +97,7 @@ juce_add_plugin(Ocho
     COMPANY_NAME "Manuel"
     PLUGIN_MANUFACTURER_CODE Mnel
     PLUGIN_CODE Ocho
-    PRODUCT_NAME "Ocho"
+    PRODUCT_NAME "Ultimate Omni Drum Design"
     FORMATS VST3 Standalone
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
@@ -115,7 +121,7 @@ target_link_libraries(Ocho
            juce::juce_recommended_warning_flags)
 ```
 
-- Con este archivo ya se compiló un plugin mínimo (JUCE 9.0.7, en Linux). En un host de prueba sacó notas por los canales 1 a 8, con los mismos golpes en bloques de 1 a 2048 muestras y sin notas colgadas. **Falta probarlo en Windows y en FL.**
+- Con este archivo ya se compiló un plugin mínimo (JUCE 9.0.7, en Linux). En un host de prueba sacó notas por los canales 1 a 8, con los mismos golpes en bloques de 1 a 2048 muestras y sin notas colgadas. Ya corre en Windows y en FL Studio 2026: el 30 de diciembre de 2026 Manuel confirmó de oído los 8 sonidos y que la batería cae junto con el Fruit Kick.
 - `IS_SYNTH TRUE` e `IS_MIDI_EFFECT FALSE` van así a propósito: en VST3 no existe el "efecto MIDI" y marcarlo da problemas.
 - No cambies nunca `PLUGIN_CODE` ni `PLUGIN_MANUFACTURER_CODE`: los proyectos guardados dejarían de encontrar el plugin.
 - `COPY_PLUGIN_AFTER_BUILD` va en FALSE porque `C:\Program Files\Common Files\VST3` pide administrador. Haz un `instalar.ps1` que pida el permiso y copie ahí el `.vst3`, con FL cerrado, porque Windows bloquea el archivo mientras está cargado. La primera vez, en FL: Options > File settings > Manage plugins > Find installed plugins, con Verify plugins marcado.

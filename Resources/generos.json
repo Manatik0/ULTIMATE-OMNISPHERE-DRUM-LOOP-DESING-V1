@@ -150,6 +150,73 @@
         "Hat cerrado": "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx",
         "Percusión": "..x...x...x...x...x...x...x..xx."
       }
+    },
+    {
+      "nombre": "Dembow",
+      "bpm": 118,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x...x...x...x...x...x...x.x.x...",
+        "Tarola": "...x..x....x..x....x..x....x.xx.",
+        "Hat cerrado": "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Jersey club",
+      "bpm": 140,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x...x...x..x..x.x...x...x..x..x.",
+        "Clap": "....x.......x.......x.......x...",
+        "Hat cerrado": "..x...x...x...x...x...x...x...rr",
+        "Hat abierto": "..............x...............x."
+      }
+    },
+    {
+      "nombre": "Phonk",
+      "bpm": 130,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x..x..x...x..x..x..x..x...x...x.",
+        "Clap": "....x.......x.......x.......x...",
+        "Hat cerrado": "xoxoxoxoxoxoxoxoxoxoxoxoxoxoxorr",
+        "Hat abierto": "..x.......x.......x.......x....."
+      }
+    },
+    {
+      "nombre": "Techno",
+      "bpm": 132,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x...x...x...x...x...x...x...x...",
+        "Clap": "....x.......x.......x.......x...",
+        "Hat cerrado": "xo.xxo.xxo.xxo.xxo.xxo.xxo.xxo.x",
+        "Hat abierto": "..x...x...x...x...x...x...x...x.",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Drum and bass",
+      "bpm": 174,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x.........x.....x.........x..x..",
+        "Tarola": "....x..o.o..x..o....x..o.o..x..o",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Amapiano",
+      "bpm": 112,
+      "swing": 15,
+      "pistas": {
+        "Bombo": "x...x...x...x...x...x...x...x...",
+        "Clap": "....x.......x.......x.......x..x",
+        "Tom": "...x..x...x..x.....x..x..xx..x..",
+        "Hat cerrado": "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx"
+      }
     }
   ]
 }

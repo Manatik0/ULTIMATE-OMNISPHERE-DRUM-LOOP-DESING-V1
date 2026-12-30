@@ -10,7 +10,7 @@ juce_add_plugin(Ocho
     COMPANY_NAME "Manuel"
     PLUGIN_MANUFACTURER_CODE Mnel
     PLUGIN_CODE Ocho
-    PRODUCT_NAME "Ocho"
+    PRODUCT_NAME "Ultimate Omni Drum Design"
     FORMATS VST3 Standalone
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
@@ -28,7 +28,38 @@ target_compile_definitions(Ocho PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
+juce_add_binary_data(OchoDatos SOURCES Resources/generos.json)
+
 target_link_libraries(Ocho
-    PRIVATE juce::juce_audio_utils
+    PRIVATE OchoDatos
+            juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags
            juce::juce_recommended_warning_flags)
+
+# Host de consola que prueba el VST3 ya compilado.
+juce_add_console_app(OchoHost)
+target_sources(OchoHost PRIVATE Tests/Host.cpp)
+target_compile_definitions(OchoHost PRIVATE
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0)
+target_link_libraries(OchoHost
+    PRIVATE juce::juce_audio_processors
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+if(MSVC)
+    target_compile_options(OchoHost PRIVATE /utf-8)
+    target_compile_options(Ocho PUBLIC /utf-8)
+endif()
+
+# Pruebas del motor, sin JUCE.
+add_executable(OchoPruebas Tests/Motor.cpp)
+if(MSVC)
+    target_compile_options(OchoPruebas PRIVATE /utf-8 /W4 /WX)
+endif()
+
+# Prueba el plugin por dentro y toma fotos de la ventana.
+add_executable(OchoProcesador Tests/Procesador.cpp)
+target_link_libraries(OchoProcesador PRIVATE Ocho)
+target_include_directories(OchoProcesador PRIVATE $<TARGET_PROPERTY:Ocho,INCLUDE_DIRECTORIES>)
+target_compile_definitions(OchoProcesador PRIVATE $<TARGET_PROPERTY:Ocho,COMPILE_DEFINITIONS>)
