@@ -167,13 +167,14 @@ struct BotonDeDibujo final : juce::Button
     void paintButton (juce::Graphics& g, bool encima, bool) override
     {
         const auto area = getLocalBounds().toFloat();
-        g.setColour (encima ? color::huecoClaro : color::hueco);
+        g.setColour ((encima ? color::huecoClaro : color::hueco).interpolatedWith (tono, brillo * 0.6f));
         g.fillRoundedRectangle (area, 7.0f);
-        dibujos::pintar (g, tipo, area.reduced (5.0f), tono.brighter (encima ? 0.3f : 0.0f));
+        dibujos::pintar (g, tipo, area.reduced (5.0f), tono.brighter (encima ? 0.3f : 0.0f).interpolatedWith (juce::Colours::white, brillo));
     }
 
     motor::Tipo tipo = motor::Tipo::otro;
     Colour tono;
+    float brillo = 0.0f;        // prende cuando se toca su pad
 };
 
 // El sonido que suena en la pista, en chiquito.
@@ -891,6 +892,30 @@ public:
         };
         addAndMakeVisible (otrosSonidos);
 
+        grabar.setButtonText ("Grabar");
+        grabar.setTooltip (txt ("Lo que toques en los pads cae en la cuadrícula, y cada vuelta se suma"));
+        grabar.setColour (juce::TextButton::buttonOnColourId, Colour { 0xffff5c5c });
+        grabar.onClick = [this]
+        {
+            aprenderPad (-1);
+            ocho.grabar (! ocho.estaGrabando());
+            decir (ocho.estaGrabando() ? txt ("Grabando: dale Play en FL y toca los pads. Cada vuelta se suma y Deshacer quita lo último de una pista.")
+                                       : juce::String());
+        };
+        addAndMakeVisible (grabar);
+
+        pads.setButtonText ("Pads");
+        pads.setTooltip (txt ("Escoge qué pad de tu controlador toca cada pista"));
+        pads.onClick = [this]
+        {
+            const bool asignando = esperaPad >= 0;
+            aprenderPad (asignando ? -1 : 0, true);
+
+            if (asignando)
+                decir (txt ("Listo. Las pistas que faltaron se quedan con el pad que tenían."));
+        };
+        addAndMakeVisible (pads);
+
         perilla (humano, "humano", enlaceHumano, color::acento);
         humano.setTooltip (txt ("Mueve un poco el tiempo y la fuerza de cada golpe"));
 
@@ -917,11 +942,12 @@ public:
             auto& fila = filas[(size_t) i];
             fila.nombre.setFont (letra (15.0f, true));
             fila.nombre.setEditable (false, true, false);
-            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: instrumento y nota"));
+            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: instrumento, nota y pad"));
             fila.nombre.onTextChange = [this, i] { ocho.cambiarNombre (i, filas[(size_t) i].nombre.getText()); };
             fila.nombre.alClicDerecho = [this, i] { menuDePista (i); };
             addAndMakeVisible (fila.nombre);
 
+            toquesVistos[(size_t) i] = ocho.toques[(size_t) i];
             fila.dibujo.tono = color::pistas[i];
             fila.dibujo.setComponentID ("dibujo" + juce::String (i + 1));
             fila.dibujo.setTooltip (txt ("Cambiar el instrumento de la pista"));
@@ -991,6 +1017,7 @@ public:
     ~Interfaz() override
     {
         stopTimer();
+        ocho.aprendiendo = false;
         setLookAndFeel (nullptr);
     }
 
@@ -1066,6 +1093,8 @@ public:
         humano.setBounds (1012, 22, 46, 46);
         librerias.setBounds (12, pieY + 10, 256, 30);
         otrosSonidos.setBounds (276, pieY + 10, 132, 30);
+        grabar.setBounds (432, pieY + 10, 92, 30);
+        pads.setBounds (532, pieY + 10, 76, 30);
         biblioteca.setBounds (918, pieY + 10, 118, 30);
         guardarPatron.setTopLeftPosition (918 + 118 - guardarPatron.getWidth(), pieY + 4 - guardarPatron.getHeight());
         deshacer.setBounds (1048, pieY + 10, 118, 30);
@@ -1134,6 +1163,7 @@ private:
     void timerCallback() override
     {
         seguirLaRola();
+        atenderPads();
         const int cambios = ocho.cambios, paso = ocho.pasoActual, sonando = ocho.patronSonando;
 
         if (cambios != cambiosVistos || sonando != sonandoVisto)
@@ -1151,11 +1181,79 @@ private:
 
         fill.setToggleState (ocho.pedirFill || ocho.fillPendiente, juce::dontSendNotification);
 
-        if (mensaje.isNotEmpty() && juce::Time::getMillisecondCounter() - horaDelMensaje > 12000)
+        if (mensaje.isNotEmpty() && esperaPad < 0 && juce::Time::getMillisecondCounter() - horaDelMensaje > 12000)
         {
             mensaje.clear();
             repaint();
         }
+    }
+
+    // Espera a que toque el pad de esta pista y, si van de corrido, el de las que siguen.
+    // -1 = ya no espera ninguno.
+    void aprenderPad (int pista, bool deCorrido = false)
+    {
+        esperaPad = pista;
+        padsDeCorrido = deCorrido;
+        ocho.padTocado = -1;
+        ocho.aprendiendo = pista >= 0;
+        pads.setToggleState (pista >= 0, juce::dontSendNotification);
+
+        if (pista >= 0)
+            decir ("Toca el pad de " + ocho.nombreDePista (pista) + (deCorrido ? " (" + juce::String (pista + 1) + " de " + juce::String (numPistas) + ")" : juce::String())
+                   + txt (". Si no responde, escoge este plugin en el Channel Rack de FL."));
+    }
+
+    void atenderPads()
+    {
+        const int nota = ocho.padTocado.exchange (-1);
+
+        if (nota >= 0 && esperaPad >= 0)
+            ponerPad (nota);
+
+        // Prende el dibujo de la pista que se toca y el de la que espera su pad.
+        for (int i = 0; i < numPistas; ++i)
+        {
+            auto& dibujo = filas[(size_t) i].dibujo;
+            const int toques = ocho.toques[(size_t) i];
+            const float brillo = toques != toquesVistos[(size_t) i] ? 1.0f
+                               : i == esperaPad ? (juce::Time::getMillisecondCounter() / 350 % 2 == 0 ? 0.8f : 0.0f)
+                               : juce::jmax (0.0f, dibujo.brillo - 0.15f);
+            toquesVistos[(size_t) i] = toques;
+
+            if (! juce::exactlyEqual (brillo, dibujo.brillo))
+            {
+                dibujo.brillo = brillo;
+                dibujo.repaint();
+            }
+        }
+    }
+
+    void ponerPad (int nota)
+    {
+        const int pista = esperaPad;
+
+        if (padsDeCorrido)
+            for (int i = 0; i < pista; ++i)
+                if (ocho.padDePista (i) == nota)
+                {
+                    decir (txt ("Ese pad ya es de ") + ocho.nombreDePista (i) + ". Toca otro para " + ocho.nombreDePista (pista) + ".");
+                    return;
+                }
+
+        const int otra = ocho.asignarPad (pista, nota);
+
+        if (padsDeCorrido && pista + 1 < numPistas)
+        {
+            aprenderPad (pista + 1, true);
+            return;
+        }
+
+        const bool todos = padsDeCorrido;
+        aprenderPad (-1);
+        decir (todos ? txt ("Listo, cada pista tiene su pad. Pica Grabar, dale Play en FL y toca.")
+                     : "Listo, ese pad toca " + ocho.nombreDePista (pista) + "."
+                           + (otra >= 0 ? " " + ocho.nombreDePista (otra) + txt (" se quedó con el que tenía ") + ocho.nombreDePista (pista) + "."
+                                        : juce::String()));
     }
 
     // El valor "crudo" del parámetro se pone al día después de avisarle a la ventana,
@@ -1244,6 +1342,7 @@ private:
                                                 : ocho.faltaAbrirLista() ? txt ("falta abrir la lista")
                                                 : deLibreria.isNotEmpty() ? deLibreria
                                                 : lista->librerias.size() == 1 ? lista->librerias[0] : txt ("todas tus librerías")));
+        grabar.setToggleState (ocho.estaGrabando(), juce::dontSendNotification);
         deshacer.setEnabled (ocho.hayDeshacer());
         deshacer.setAlpha (ocho.hayDeshacer() ? 1.0f : 0.4f);
 
@@ -1380,12 +1479,17 @@ private:
 
         menu.addSubMenu ("Instrumento", tipos);
         menu.addSubMenu ("Nota que manda", notas);
+        menu.addItem (101, "Asignar su pad");
         menu.addItem (100, "Cambiar nombre");
         mostrar (menu, filas[(size_t) pista].nombre, [this, pista] (int opcion)
         {
             if (opcion == 100)
             {
                 filas[(size_t) pista].nombre.showEditor();
+            }
+            else if (opcion == 101)
+            {
+                aprenderPad (pista);
             }
             else if (opcion >= 200)
             {
@@ -1557,7 +1661,7 @@ private:
     std::array<BotonConMenu, OchoProcessor::numPatrones> patrones;
     std::array<juce::TextButton, 3> compases;
     std::array<juce::TextButton, 2> paginas, modo;
-    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos;
+    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos, grabar, pads;
     juce::Slider humano;
     std::unique_ptr<Estado::SliderAttachment> enlaceHumano;
     std::array<Fila, numPistas> filas;
@@ -1571,6 +1675,9 @@ private:
     juce::uint32 horaDelMensaje = 0;
     int cambiosVistos = -1, pasoVisto = -1, sonandoVisto = -1, elegidoVisto = -1, seccionVista = -1;
     bool menuAbierto = false;
+    int esperaPad = -1;             // la pista a la que se le va a poner pad
+    bool padsDeCorrido = false;
+    std::array<int, numPistas> toquesVistos {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Interfaz)
 };

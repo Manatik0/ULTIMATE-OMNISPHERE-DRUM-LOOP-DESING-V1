@@ -37,7 +37,7 @@ struct Cabezal final : juce::AudioPlayHead
 };
 
 struct Evento { juce::int64 muestra; int canal, nota, fuerza; bool prende; };
-struct Entrada { juce::int64 muestra; int nota; bool prende; };
+struct Entrada { juce::int64 muestra; int nota; bool prende; float fuerza = 1.0f; };
 
 // Toca "negras" con loop de FL cada "loop" negras (0 = sin loop) y al final da Stop.
 std::vector<Evento> tocar (OchoProcessor& ocho, double negras, double loop, int tamano, const std::vector<Entrada>& entran = {},
@@ -60,7 +60,7 @@ std::vector<Evento> tocar (OchoProcessor& ocho, double negras, double loop, int 
 
         for (const auto& e : entran)
             if (cabezal.tocando && e.muestra >= hechas && e.muestra < hechas + n)
-                midi.addEvent (e.prende ? juce::MidiMessage::noteOn (1, e.nota, 1.0f) : juce::MidiMessage::noteOff (1, e.nota),
+                midi.addEvent (e.prende ? juce::MidiMessage::noteOn (1, e.nota, e.fuerza) : juce::MidiMessage::noteOff (1, e.nota),
                                (int) (e.muestra - hechas));
 
         ocho.processBlock (audio, midi);
@@ -578,6 +578,330 @@ void probarCandado (const juce::File& archivo)
     copia.cerrarPista (0, true);
     copia.setStateInformation (estado.getData(), (int) estado.getSize());
     revisar (copia.pistaCerrada (3) && ! copia.pistaCerrada (0), "el candado no se guarda");
+}
+
+//==============================================================================
+// Los pads del controlador: suenan siempre y, con Grabar, su golpe cae en la cuadricula.
+void probarPads (const juce::File& archivo)
+{
+    const auto en = [] (double pasos) { return (juce::int64) std::llround (pasos * porNegra / 4.0); };
+    const auto deCanal = [] (const std::vector<Evento>& todos, int canal)
+    {
+        std::vector<Evento> v;
+        for (const auto& e : todos)
+            if (e.prende && e.canal == canal)
+                v.push_back (e);
+        return v;
+    };
+    const auto caenEn = [&] (const std::vector<Evento>& suyos, const std::vector<double>& pasos)
+    {
+        bool bien = suyos.size() == pasos.size();
+        for (size_t i = 0; bien && i < pasos.size(); ++i)
+            bien = std::abs (suyos[i].muestra - en (pasos[i])) <= 1;
+        return bien;
+    };
+    const auto prendidos = [] (OchoProcessor& o, int patron, int pista)
+    {
+        std::vector<int> v;
+        for (int s = 0; s < 64; ++s)
+            if (o.patrones[(size_t) patron].leer (pista, s).prendido)
+                v.push_back (s);
+        return v;
+    };
+    using Pasos = std::vector<int>;
+    const auto planas = [] (OchoProcessor& o)
+    {
+        for (int i = 0; i < 8; ++i)
+            poner (o, OchoProcessor::id ("dinamica", i).toRawUTF8(), 0.0f);
+    };
+    const auto cerca = [] (int fuerza, double esperada) { return std::abs (fuerza - esperada * 127.0) <= 2.0; };
+
+    for (const int tamano : { 1, 37, 64, 480, 2048, 0 })
+        for (const double loop : { 0.0, 4.0, 8.0 })
+        {
+            const auto caso = " con bloque " + juce::String (tamano) + " y loop " + juce::String (loop);
+
+            // Sin Grabar: suena en su muestra, con su fuerza, y no toca la cuadricula.
+            {
+                OchoProcessor ocho;
+                const auto salen = tocar (ocho, 8.0, loop, tamano, { { en (5.3), 37, true, 0.5f }, { en (5.6), 37, false }, { en (9.0), 99, true }, { en (31.9), 43, true, 0.01f } });
+                const auto snare = deCanal (salen, 2);
+                revisar (caenEn (snare, { 5.3 }) && snare[0].nota == 60 && cerca (snare[0].fuerza, 0.5), "el pad no suena bien" + caso);
+                revisar (caenEn (deCanal (salen, 8), { 31.9 }) && soloPrendidas (salen).size() == 2, "suena un pad de mas" + caso);
+                revisar (prendidos (ocho, 0, 1).empty() && ! ocho.hayDeshacer(), "sin Grabar escribio en la cuadricula" + caso);
+            }
+
+            // Con Grabar: cae en su paso, se repite en las vueltas que siguen y en la suya no
+            // suena doble, ni el que se adelanta al primer tiempo de la vuelta.
+            OchoProcessor ocho;
+            planas (ocho);
+            poner (ocho, "swing3", 60.0f);
+            ocho.grabar (true);
+            const auto salen = tocar (ocho, 24.0, loop, tamano,
+                                      { { en (3.7), 36, true }, { en (8.2), 36, true, 0.6f }, { en (31.8), 36, true, 0.4f }, { en (44.1), 37, true }, { en (45.3), 38, true } },
+                                      [&] (juce::int64) { ocho.escribirLoGrabado(); });
+            const auto kick = deCanal (salen, 1);
+            revisar (caenEn (kick, { 3.7, 8.2, 31.8, 36, 40, 64, 68, 72 }), "el kick grabado cae mal" + caso);
+            revisar (kick.size() == 8 && cerca (kick[4].fuerza, 0.6) && cerca (kick[5].fuerza, 0.4) && cerca (kick[6].fuerza, 1.0), "cambia la fuerza grabada" + caso);
+            revisar (caenEn (deCanal (salen, 2), { 44.1, 76 }), "la tarola grabada cae mal" + caso);
+            revisar (caenEn (deCanal (salen, 3), { 45.3, 77.3 }), "con swing cae en otro paso" + caso);
+            revisar (prendidos (ocho, 0, 0) == Pasos { 0, 4, 8 } && prendidos (ocho, 0, 1) == Pasos { 12 } && prendidos (ocho, 0, 2) == Pasos { 13 }, "grabo otros pasos" + caso);
+
+            // Deshacer: una pista a la vez y vuelta por vuelta.
+            revisar (ocho.deshacer().contains ("Clap") && prendidos (ocho, 0, 2).empty() && prendidos (ocho, 0, 1) == Pasos { 12 }, "Deshacer no quita solo el clap" + caso);
+            revisar (ocho.deshacer().contains ("Snare") && prendidos (ocho, 0, 1).empty(), "Deshacer no quita la tarola" + caso);
+            revisar (ocho.deshacer().contains ("Kick") && prendidos (ocho, 0, 0) == Pasos { 4, 8 }, "Deshacer no quita la segunda vuelta" + caso);
+            ocho.deshacer();
+            revisar (prendidos (ocho, 0, 0).empty() && ! ocho.hayDeshacer(), "Deshacer no quita la primera vuelta" + caso);
+        }
+
+    // Con la dinamica de la pista, la vuelta que sigue suena con la fuerza que se toco.
+    for (const float dinamica : { 1.0f, 2.0f, 4.0f })
+    {
+        OchoProcessor ocho;
+        poner (ocho, "dinamica4", dinamica);
+        ocho.grabar (true);
+        const auto hat = deCanal (tocar (ocho, 16.0, 0.0, 480, { { en (5.1), 39, true, 0.5f } }, [&] (juce::int64) { ocho.escribirLoGrabado(); }), 4);
+        revisar (hat.size() == 2 && cerca (hat[1].fuerza, 0.5), "la dinamica cambia la fuerza grabada");
+    }
+
+    // Sobre un paso que ya estaba solo cambia la fuerza; un tresillo antes le deja lugar.
+    {
+        OchoProcessor ocho;
+        ocho.patrones[0].escribir (0, 4, { true, 40, 70, motor::Redoble::doble });
+        ocho.patrones[0].escribir (0, 8, { true, 80, 100, motor::Redoble::tresillo });
+        ocho.cerrarPista (0, true);     // el candado no impide grabar
+        ocho.grabar (true);
+        tocar (ocho, 4.0, 0.0, 480, { { en (4.1), 36, true }, { en (9.0), 36, true } }, [&] (juce::int64) { ocho.escribirLoGrabado(); });
+        const auto cuatro = ocho.patrones[0].leer (0, 4);
+        revisar (cuatro.fuerza == 100 && cuatro.probabilidad == 70 && cuatro.redoble == motor::Redoble::doble, "grabar encima borro el redoble o la probabilidad");
+        revisar (ocho.patrones[0].leer (0, 8).redoble == motor::Redoble::doble && ocho.patrones[0].leer (0, 9).prendido, "el tresillo tapa el golpe grabado");
+
+        // Lo grabado despues de otro cambio se deshace aparte.
+        const auto antes = prendidos (ocho, 0, 0);
+        ocho.cerrarPista (0, false);
+        ocho.cargarGenero (0);
+        const auto base = prendidos (ocho, 0, 0);
+        tocar (ocho, 2.0, 0.0, 480, { { en (1.0), 36, true }, { en (7.0), 36, true } });
+        ocho.deshacer();                // tambien lo que todavia no se escribia
+        revisar (prendidos (ocho, 0, 0) == base, "Deshacer no quita solo lo grabado");
+        ocho.deshacer();
+        revisar (prendidos (ocho, 0, 0) == antes, "Deshacer no regresa el genero tras grabar");
+    }
+
+    // Aqui nadie atiende los mensajes de JUCE y su reloj a veces se queda esperando.
+    const auto esperar = [] (const std::function<bool()>& listo)
+    {
+        for (int vez = 0; vez < 25 && ! listo(); ++vez)
+        {
+            juce::Thread::sleep (40);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+    };
+
+    // Con la ventana cerrada tambien graba, y al apagar Grabar ya no.
+    {
+        OchoProcessor ocho;
+        ocho.grabar (true);
+        tocar (ocho, 2.0, 0.0, 480, { { en (2.0), 36, true } });
+        ocho.grabar (false);
+        esperar ([&] { return prendidos (ocho, 0, 0) == Pasos { 2 }; });
+        revisar (prendidos (ocho, 0, 0) == Pasos { 2 }, "no graba con la ventana cerrada");
+        tocar (ocho, 2.0, 0.0, 480, { { en (5.0), 36, true } });
+        ocho.escribirLoGrabado();
+        revisar (prendidos (ocho, 0, 0) == Pasos { 2 }, "graba con Grabar apagado");
+    }
+
+    // En Cancion las notas de C5 a G5 siguen escogiendo patron, y se graba en el que suena.
+    for (const int tamano : { 1, 37, 480, 2048, 0 })
+    {
+        OchoProcessor ocho;
+        planas (ocho);
+        poner (ocho, "modo", 1.0f);
+        ocho.asignarPad (7, 62);        // en Cancion manda el patron
+        ocho.grabar (true);
+        const auto salen = tocar (ocho, 24.0, 0.0, tamano,
+                                  { { en (2.0), 36, true }, { en (16.0), 62, true }, { en (18.2), 36, true }, { en (60.0), 62, false }, { en (64.0), 37, true }, { en (70.0), 60, true }, { en (74.0), 37, true } },
+                                  [&] (juce::int64) { ocho.escribirLoGrabado(); });
+        const auto caso = " con bloque " + juce::String (tamano);
+        revisar (caenEn (deCanal (salen, 1), { 2.0, 18.2, 50.0 }), "en Cancion el kick cae mal" + caso);
+        revisar (caenEn (deCanal (salen, 2), { 64.0, 74.0 }) && deCanal (salen, 8).empty(), "en Cancion los pads suenan mal" + caso);
+        revisar (prendidos (ocho, 2, 0) == Pasos { 2 } && prendidos (ocho, 0, 0).empty() && prendidos (ocho, 0, 1) == Pasos { 4 } && prendidos (ocho, 2, 1).empty(),
+                 "en Cancion graba en otro patron" + caso);
+        // Sin seccion sonando, el pad tambien se apaga solo.
+        for (const auto& e : salen)
+            if (! e.prende && e.canal == 1 && e.muestra < en (10.0))
+                revisar (std::abs (e.muestra - en (2.5)) <= 1, "sin seccion, el pad se apaga a otra hora" + caso);
+    }
+
+    // En Stop: suena, se apaga solo, no graba, y la pista en Mute se calla.
+    const auto enStop = [] (OchoProcessor& o, const std::vector<Entrada>& entran, double segundos, int tamano)
+    {
+        std::vector<Evento> salen;
+        o.setRateAndBufferSizeDetails (hz, 2048);
+        o.prepareToPlay (hz, 2048);
+        for (juce::int64 hechas = 0; hechas < (juce::int64) (segundos * hz); hechas += tamano)
+        {
+            juce::AudioBuffer<float> audio (2, tamano);
+            juce::MidiBuffer midi;
+            for (const auto& e : entran)
+                if (e.muestra >= hechas && e.muestra < hechas + tamano)
+                    midi.addEvent (e.prende ? juce::MidiMessage::noteOn (10, e.nota, e.fuerza) : juce::MidiMessage::noteOff (10, e.nota), (int) (e.muestra - hechas));
+            o.processBlock (audio, midi);
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                salen.push_back ({ hechas + meta.samplePosition, m.getChannel(), m.getNoteNumber(), m.getVelocity(), m.isNoteOn() });
+            }
+        }
+        int sonando[17] = {};
+        for (const auto& e : salen)
+        {
+            sonando[e.canal] += e.prende ? 1 : -1;
+            revisar (sonando[e.canal] == 0 || sonando[e.canal] == 1, "en Stop, prendida y apagada no van en par");
+        }
+        for (const int s : sonando)
+            revisar (s == 0, "en Stop queda una nota colgada");
+        return salen;
+    };
+
+    for (const int tamano : { 1, 37, 480, 2048 })
+    {
+        OchoProcessor ocho;
+        ocho.grabar (true);
+        ocho.ponerInstrumento (4, motor::Tipo::otro);
+        poner (ocho, "mute2", 1.0f);
+        const auto salen = enStop (ocho, { { 1000, 36, true, 0.3f }, { 1500, 36, false }, { 5000, 36, true, 0.9f }, { 6000, 37, true }, { 7000, 40, true }, { 7000, 41, true } }, 2.0, tamano);
+        const auto caso = " con bloque " + juce::String (tamano);
+        std::vector<juce::int64> prende, apaga;
+        for (const auto& e : salen)
+            if (e.canal == 1)
+                (e.prende ? prende : apaga).push_back (e.muestra);
+        revisar (prende == std::vector<juce::int64> { 1000, 5000 } && apaga.size() == 2 && apaga[0] == 5000 && std::abs (apaga[1] - (5000 + 19200)) <= 1, "en Stop el pad suena mal" + caso);
+        revisar (cerca (deCanal (salen, 1)[0].fuerza, 0.3) && cerca (deCanal (salen, 1)[1].fuerza, 0.9), "en Stop cambia la fuerza" + caso);
+        revisar (deCanal (salen, 2).empty() && deCanal (salen, 5).size() == 1 && deCanal (salen, 6).size() == 1, "en Stop suena otra pista" + caso);
+        ocho.escribirLoGrabado();
+        revisar (prendidos (ocho, 0, 0).empty() && ! ocho.hayDeshacer(), "grabo con FL en Stop" + caso);
+        // De Stop a Play con el pad sonando: tocar() revisa que nada quede colgado.
+        enStop (ocho, {}, 0.01, tamano);
+        revisar (deCanal (tocar (ocho, 2.0, 0.0, tamano, { { 100, 37, true } }), 2).empty(), "la pista en Mute suena con su pad" + caso);
+    }
+
+    // Lo que sea que toque: el mismo patron con cualquier bloque y cada golpe suena en su muestra.
+    for (int vez = 0; vez < 6; ++vez)
+    {
+        std::vector<std::uint32_t> primero;
+        for (const int tamano : { 64, 1, 441, 2048, 0 })
+        {
+            juce::Random azar (100 + vez);
+            OchoProcessor ocho;
+            ocho.cargarGenero (vez * 2);
+            for (int i = 0; i < 8; ++i)
+                poner (ocho, OchoProcessor::id ("swing", i).toRawUTF8(), (float) azar.nextInt (60));
+            poner (ocho, "humano", (float) (vez * 20));
+            std::vector<Entrada> entran;
+            for (juce::int64 m = 50; m < en (120.0); m += 200 + azar.nextInt (6000))
+                entran.push_back ({ m, 36 + azar.nextInt (8), true, 0.2f + 0.8f * azar.nextFloat() });
+            ocho.grabar (true);
+            const auto salen = tocar (ocho, 30.0, vez % 2 == 0 ? 4.0 : 0.0, tamano, entran, [&] (juce::int64) { ocho.escribirLoGrabado(); });
+            ocho.escribirLoGrabado();
+            for (const auto& e : entran)
+                revisar (std::any_of (salen.begin(), salen.end(), [&] (const Evento& s)
+                         { return s.prende && s.muestra == e.muestra && s.canal == e.nota - 35 && std::abs (s.fuerza - e.fuerza * 127.0f) <= 1.0f; }), "un pad no sono en su muestra");
+
+            std::vector<std::uint32_t> v;
+            for (auto& pista : ocho.patrones[0].pasos)
+                for (auto& paso : pista)
+                    v.push_back (paso);
+            if (primero.empty())
+                primero = v;
+            revisar (v == primero, "grabar da otro patron con bloque " + juce::String (tamano));
+        }
+    }
+
+    // Que pad toca cada pista se guarda con el proyecto; los de antes traen los de fabrica.
+    {
+        OchoProcessor ocho;
+        revisar (ocho.padDePista (0) == 36 && ocho.padDePista (7) == 43, "los pads de fabrica no son los del MPK");
+        revisar (ocho.asignarPad (2, 50) == -1 && ocho.asignarPad (0, 37) == 1, "no avisa a quien le quito el pad");
+        revisar (ocho.padDePista (0) == 37 && ocho.padDePista (1) == 36 && ocho.padDePista (2) == 50, "dos pistas con el mismo pad");
+        juce::MemoryBlock estado, viejo;
+        ocho.grabar (true);
+        ocho.getStateInformation (estado);
+        OchoProcessor copia;
+        copia.grabar (true);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (copia.padDePista (0) == 37 && copia.padDePista (1) == 36 && copia.padDePista (2) == 50 && ! copia.estaGrabando(), "los pads no se guardan");
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (estado.getData(), (int) estado.getSize());
+        int quitados = 0;
+        const std::function<void (juce::XmlElement&)> quitar = [&] (juce::XmlElement& e)
+        {
+            quitados += e.hasAttribute ("pad") ? 1 : 0;
+            e.removeAttribute ("pad");
+            for (auto* hijo : e.getChildIterator())
+                quitar (*hijo);
+        };
+        quitar (*xml);
+        juce::AudioProcessor::copyXmlToBinary (*xml, viejo);
+        copia.setStateInformation (viejo.getData(), (int) viejo.getSize());
+        revisar (quitados == 8 && copia.padDePista (0) == 36 && copia.padDePista (2) == 38, "un proyecto de antes no trae los pads de fabrica");
+    }
+
+    // La ventana: Pads pide el de cada pista y no acepta dos veces el mismo.
+    OchoProcessor ocho;
+    std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+    auto* pads = buscarBoton (*ventana, "Pads");
+    auto* grabar = buscarBoton (*ventana, "Grabar");
+    revisar (pads != nullptr && grabar != nullptr, "faltan los botones Pads o Grabar");
+    if (pads == nullptr || grabar == nullptr)
+        return;
+
+    const auto tocarPad = [&] (int nota)
+    {
+        const auto salen = enStop (ocho, { { 10, nota, true } }, 0.5, 480);
+        esperar ([&] { return ocho.padTocado < 0; });
+        return salen;
+    };
+
+    revisar (deCanal (tocarPad (36), 1).size() == 1, "el pad no suena antes de asignar");
+    pads->onClick();
+    revisar (pads->getToggleState() && ocho.aprendiendo, "Pads no se pone a esperar");
+    revisar (soloPrendidas (tocarPad (50)).empty(), "asignando, suena con el pad de antes");
+    revisar (ocho.padDePista (0) == 50, "no asigno el primer pad");
+    revisar (deCanal (tocarPad (50), 1).size() == 1 && ocho.padDePista (1) == 37, "acepto dos veces el mismo pad o no se oyo la pista");
+    for (int i = 1; i < 8; ++i)
+    {
+        revisar (ocho.aprendiendo, "dejo de esperar antes de tiempo");
+        tocarPad (50 - i);
+        revisar (ocho.padDePista (i) == 50 - i, "no asigno el pad " + juce::String (i + 1));
+    }
+    revisar (! pads->getToggleState() && ! ocho.aprendiendo, "no acabo de asignar");
+    tocarPad (45);      // aqui suena el ultimo que se asigno, ademas del que se toca
+    revisar (deCanal (tocarPad (45), 6).size() == 1, "el pad asignado no toca su pista");
+
+    pads->onClick();
+    tocarPad (30);
+    pads->onClick();
+    revisar (! ocho.aprendiendo && ocho.padDePista (0) == 30 && ocho.padDePista (1) == 49, "otro clic no lo termina");
+    pads->onClick();
+    ventana = nullptr;
+    revisar (! ocho.aprendiendo, "con la ventana cerrada sigue esperando un pad");
+
+    ventana.reset (ocho.createEditor());
+    grabar = buscarBoton (*ventana, "Grabar");
+    grabar->onClick();
+    esperar ([&] { return grabar->getToggleState(); });
+    revisar (ocho.estaGrabando() && grabar->getToggleState(), "Grabar no se enciende");
+    ocho.cargarGenero (0);
+    tocar (ocho, 2.0, 0.0, 480, { { en (3.0), 49, true }, { en (6.0), 45, true } });
+    esperar ([&] { return ocho.patrones[0].leer (1, 3).prendido; });
+    revisar (ocho.patrones[0].leer (1, 3).prendido, "con la ventana abierta no graba");
+    auto* deshacer = buscarBoton (*ventana, "Deshacer");
+    esperar ([&] { return deshacer->isEnabled(); });
+    revisar (deshacer->isEnabled(), "la ventana no se entera de lo grabado");
+    guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo);
+    grabar->onClick();
+    revisar (! ocho.estaGrabando(), "Grabar no se apaga");
 }
 
 //==============================================================================
@@ -1422,6 +1746,9 @@ int main (int argc, char* argv[])
 
     std::cout << "Candado por pista" << std::endl;
     probarCandado (carpeta.getChildFile ("candado.png"));
+
+    std::cout << "Pads y grabar en la cuadricula" << std::endl;
+    probarPads (carpeta.getChildFile ("pads.png"));
 
     std::cout << "Sonidos de Omnisphere e instrumentos" << std::endl;
     fotoDeDibujos (carpeta.getChildFile ("dibujos.png"));

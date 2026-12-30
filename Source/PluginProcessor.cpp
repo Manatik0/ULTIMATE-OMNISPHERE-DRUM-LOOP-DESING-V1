@@ -11,6 +11,7 @@ using motor::numPistas;
 namespace
 {
 constexpr int notaDelPatronA = 60;      // C5 en FL
+constexpr int primerPad = 36;           // los del Akai MPK Mini 3, como viene de fábrica
 constexpr double negrasPorCompas = motor::pasosPorCompas * motor::negrasPorPaso;
 constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
 constexpr int largoDeOrden = 1000;      // muestras
@@ -49,6 +50,12 @@ motor::Tipo tipoDeSonido (const juce::String& sonido)
 bool sinGenero (motor::Tipo tipo)
 {
     return tipo == motor::Tipo::shaker || tipo == motor::Tipo::bajo || tipo == motor::Tipo::efecto || tipo == motor::Tipo::otro;
+}
+
+void mandar (juce::MidiBuffer& midi, const motor::Nota& n, int muestra)
+{
+    midi.addEvent (n.prende ? juce::MidiMessage::noteOn (n.pista + 1, n.nota, n.fuerza)
+                            : juce::MidiMessage::noteOff (n.pista + 1, n.nota), muestra);
 }
 }
 
@@ -113,6 +120,7 @@ OchoProcessor::OchoProcessor()
         tipos[n] = (int) deFabrica[i].tipo;
         notas[n] = notaOriginal;
         ordenes[n] = -1;
+        pads[n] = primerPad + i;
     }
 
     listaActual = std::make_shared<const sonidos::Lista>();
@@ -131,7 +139,7 @@ bool OchoProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 //==============================================================================
 void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    // Las notas que entran escogen patrón; no deben llegarle a Omnisphere.
+    // Las notas que entran son pads o escogen patrón; no deben llegarle a Omnisphere.
     entrada.swapWith (midi);
     midi.clear();
     buffer.clear();
@@ -145,7 +153,7 @@ void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     if (! lugar.hasValue() || ! lugar->getIsPlaying())
     {
         detener (midi);
-        tocarPruebas (midi, muestras);
+        tocarEnStop (midi, muestras);
         return;
     }
 
@@ -175,7 +183,7 @@ void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     fillAntes = fillAhora;
 
     if (modo == cancion)
-        tocarCancion (midi, entrada, negrasPorMuestra, muestras);
+        tocarCancion (midi, negrasPorMuestra, muestras);
     else
         tocarLibre (midi, *ppq, negrasPorMuestra, muestras);
 }
@@ -224,33 +232,70 @@ void OchoProcessor::tocarLibre (juce::MidiBuffer& midi, double ppq, double negra
     }
 
     const double posicion = ppq + desfase;
-    const double fin = posicion + muestras * negrasPorMuestra;
-    tocar (midi, numPatronElegido(), inicio, posicion, fin, negrasPorMuestra, 0, muestras);
-    finMotor = std::max (inicio, fin);
+    const int patron = numPatronElegido();
+    int hecho = 0;
+    finMotor = inicio;
+
+    const auto avanzar = [&] (int hasta)
+    {
+        if (hasta > hecho)
+        {
+            const double fin = std::max (finMotor, posicion + hasta * negrasPorMuestra);
+            tocar (midi, patron, finMotor, posicion + hecho * negrasPorMuestra, fin, negrasPorMuestra, hecho, hasta - hecho);
+            finMotor = fin;
+            hecho = hasta;
+        }
+    };
+
+    for (const auto meta : entrada)
+    {
+        if (meta.numBytes > 3)
+            continue;
+
+        const auto mensaje = meta.getMessage();
+
+        if (const int pista = pistaDePad (mensaje); pista >= 0)
+        {
+            const int muestra = juce::jlimit (0, muestras - 1, meta.samplePosition);
+            avanzar (muestra);
+            golpear (midi, pista, mensaje.getFloatVelocity(), patron, posicion + muestra * negrasPorMuestra, muestra);
+        }
+    }
+
+    avanzar (muestras);
     finPpq = ppq + muestras * negrasPorMuestra;
 }
 
-void OchoProcessor::tocarCancion (juce::MidiBuffer& midi, const juce::MidiBuffer& notasQueEntran,
-                                  double negrasPorMuestra, int muestras)
+void OchoProcessor::tocarCancion (juce::MidiBuffer& midi, double negrasPorMuestra, int muestras)
 {
     int hecho = 0, muestraDeInicio = -1;
     tocando = true;
 
     const auto avanzar = [&] (int hasta)
     {
-        if (notaActiva >= 0 && hasta > hecho)
-        {
-            const double fin = finMotor + (hasta - hecho) * negrasPorMuestra;
+        if (hasta <= hecho)
+            return;
+
+        const double fin = finMotor + (hasta - hecho) * negrasPorMuestra;
+
+        if (notaActiva >= 0)
             tocar (midi, notaActiva - notaDelPatronA, finMotor, finMotor + 0.5 * negrasPorMuestra, fin,
                    negrasPorMuestra, hecho, hasta - hecho);
-            finMotor = fin;
-        }
+        else        // entre secciones, los pads siguen sonando
+            reproductor.apagarVencidas (finMotor, fin, [&] (const motor::Nota& n)
+            {
+                mandar (midi, n, juce::jlimit (hecho, hasta - 1, hecho + (int) std::lround ((n.tiempo - finMotor) / negrasPorMuestra)));
+            });
 
-        hecho = std::max (hecho, hasta);
+        finMotor = fin;
+        hecho = hasta;
     };
 
-    for (const auto meta : notasQueEntran)
+    for (const auto meta : entrada)
     {
+        if (meta.numBytes > 3)
+            continue;
+
         const auto mensaje = meta.getMessage();
         const int nota = mensaje.getNoteNumber();
         const int muestra = juce::jlimit (0, muestras - 1, meta.samplePosition);
@@ -274,6 +319,12 @@ void OchoProcessor::tocarCancion (juce::MidiBuffer& midi, const juce::MidiBuffer
             pasoActual = -1;
             patronSonando = -1;
         }
+        else if (const int pista = pistaDePad (mensaje); pista >= 0)
+        {
+            avanzar (muestra);
+            golpear (midi, pista, mensaje.getFloatVelocity(), notaActiva < 0 ? -1 : notaActiva - notaDelPatronA,
+                     finMotor + 0.5 * negrasPorMuestra, muestra);
+        }
     }
 
     avanzar (muestras);
@@ -295,15 +346,49 @@ void OchoProcessor::tocar (juce::MidiBuffer& midi, int patron, double inicio, do
 
     reproductor.procesar (elegido, ajustes, inicio, fin, [&] (const motor::Nota& n)
     {
-        const int muestra = primeraMuestra
-            + juce::jlimit (0, muestras - 1, (int) std::lround ((n.tiempo - posicion) / negrasPorMuestra));
-        midi.addEvent (n.prende ? juce::MidiMessage::noteOn (n.pista + 1, n.nota, n.fuerza)
-                                : juce::MidiMessage::noteOff (n.pista + 1, n.nota), muestra);
+        mandar (midi, n, primeraMuestra + juce::jlimit (0, muestras - 1, (int) std::lround ((n.tiempo - posicion) / negrasPorMuestra)));
     });
 
     const int numPasos = juce::jlimit (1, motor::maxPasos, elegido.numPasos.load (std::memory_order_relaxed));
     pasoActual = (int) ((std::int64_t) (std::max (0.0, posicion) / motor::negrasPorPaso) % numPasos);
     patronSonando = patron;
+}
+
+// La pista que toca este mensaje; -1 = ninguna.
+int OchoProcessor::pistaDePad (const juce::MidiMessage& mensaje)
+{
+    if (! mensaje.isNoteOn())
+        return -1;
+
+    if (aprendiendo)
+    {
+        padTocado = mensaje.getNoteNumber();
+        return -1;
+    }
+
+    for (size_t i = 0; i < pads.size(); ++i)
+        if (pads[i].load (std::memory_order_relaxed) == mensaje.getNoteNumber())
+            return valor (pMute[i]) > 0.5f ? -1 : (int) i;
+
+    return -1;
+}
+
+// Un pad con FL en Play. Al grabar, el golpe va a su paso, y en esta vuelta ese paso ya no
+// suena solo: si se le adelantó tantito, se oiría dos veces.
+void OchoProcessor::golpear (juce::MidiBuffer& midi, int pista, float fuerza, int patron, double tiempo, int muestra)
+{
+    auto& suya = ajustes.pistas[(size_t) pista];
+    reproductor.golpear (ajustes, pista, { tiempo, motor::largoDe (suya.tipo), juce::jmax (0.08f, fuerza) },
+                         [&] (const motor::Nota& n) { mandar (midi, n, muestra); });
+    ++toques[(size_t) pista];
+
+    if (! grabando || patron < 0)
+        return;
+
+    suya.saltar = motor::pasoMasCercano (tiempo, suya.swing);
+    const Grabado golpe { patron, pista, patrones[(size_t) patron].numPasos.load (std::memory_order_relaxed),
+                          motor::fuerzaParaGrabar (ajustes, pista, suya.saltar, fuerza), suya.saltar, tanda };
+    cola.write (1).forEach ([&] (int i) { grabados[(size_t) i] = golpe; });
 }
 
 void OchoProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -350,8 +435,48 @@ void OchoProcessor::mandarOrdenes (juce::MidiBuffer& midi, int muestras)
     }
 }
 
-// Con FL en Stop, el sonido recién puesto se oye solo.
-void OchoProcessor::tocarPruebas (juce::MidiBuffer& midi, int muestras)
+// Con FL en Stop se oyen los pads y el sonido recién puesto.
+void OchoProcessor::tocarEnStop (juce::MidiBuffer& midi, int muestras)
+{
+    int hecho = 0;
+
+    for (int i = 0; i < numPistas; ++i)
+        if (pedirGolpe[(size_t) i].exchange (false))
+            probar (midi, i, 0.82f, 0);
+
+    for (const auto meta : entrada)
+    {
+        if (meta.numBytes > 3)
+            continue;
+
+        const auto mensaje = meta.getMessage();
+
+        if (const int pista = pistaDePad (mensaje); pista >= 0)
+        {
+            const int muestra = juce::jlimit (hecho, juce::jmax (hecho, muestras - 1), meta.samplePosition);
+            tocarPruebas (midi, hecho, muestra - hecho);
+            hecho = muestra;
+            probar (midi, pista, juce::jmax (0.08f, mensaje.getFloatVelocity()), muestra);
+            ++toques[(size_t) pista];
+        }
+    }
+
+    tocarPruebas (midi, hecho, muestras - hecho);
+}
+
+void OchoProcessor::probar (juce::MidiBuffer& midi, int pista, float fuerza, int muestra)
+{
+    auto& prueba = pruebas[(size_t) pista];
+
+    if (prueba.suena)
+        midi.addEvent (juce::MidiMessage::noteOff (pista + 1, prueba.nota), muestra);
+
+    const double largo = tipoDePista (pista) == motor::Tipo::otro ? largoDePruebaDeOtro : largoDePrueba;
+    prueba = { juce::jmax (1, juce::roundToInt (getSampleRate() * largo)), notas[(size_t) pista].load (std::memory_order_relaxed), true };
+    midi.addEvent (juce::MidiMessage::noteOn (pista + 1, prueba.nota, fuerza), muestra);
+}
+
+void OchoProcessor::tocarPruebas (juce::MidiBuffer& midi, int primeraMuestra, int muestras)
 {
     for (int i = 0; i < numPistas; ++i)
     {
@@ -360,7 +485,7 @@ void OchoProcessor::tocarPruebas (juce::MidiBuffer& midi, int muestras)
         if (prueba.faltan <= 0 || (prueba.faltan -= muestras) > 0)
             continue;
 
-        const int muestra = juce::jlimit (0, juce::jmax (0, muestras - 1), muestras + prueba.faltan);
+        const int muestra = primeraMuestra + juce::jlimit (0, juce::jmax (0, muestras - 1), muestras + prueba.faltan);
 
         if (prueba.suena)
         {
@@ -369,11 +494,7 @@ void OchoProcessor::tocarPruebas (juce::MidiBuffer& midi, int muestras)
         }
         else
         {
-            const bool esOtro = tipoDePista (i) == motor::Tipo::otro;
-            prueba.nota = notas[(size_t) i].load (std::memory_order_relaxed);
-            prueba.suena = true;
-            prueba.faltan = juce::jmax (1, juce::roundToInt (getSampleRate() * (esOtro ? largoDePruebaDeOtro : largoDePrueba)));
-            midi.addEvent (juce::MidiMessage::noteOn (i + 1, prueba.nota, 0.82f), muestra);
+            probar (midi, i, 0.82f, muestra);
         }
     }
 }
@@ -386,15 +507,18 @@ void OchoProcessor::callarPruebas (juce::MidiBuffer& midi)
             midi.addEvent (juce::MidiMessage::noteOff (i + 1, pruebas[(size_t) i].nota), 0);
 
         pruebas[(size_t) i] = {};
+        pedirGolpe[(size_t) i] = false;
     }
 }
 
 void OchoProcessor::apagarTodo (juce::MidiBuffer& midi, int muestra)
 {
-    reproductor.apagarTodo (0.0, [&] (const motor::Nota& n)
-    {
-        midi.addEvent (juce::MidiMessage::noteOff (n.pista + 1, n.nota), muestra);
-    });
+    reproductor.apagarTodo (0.0, [&] (const motor::Nota& n) { mandar (midi, n, muestra); });
+
+    // Se llama donde el tiempo brinca: los pasos se vuelven a contar.
+    ++tanda;
+    for (auto& pista : ajustes.pistas)
+        pista.saltar = -1;
 }
 
 void OchoProcessor::detener (juce::MidiBuffer& midi)
@@ -477,10 +601,89 @@ void OchoProcessor::ponerParametro (const juce::String& idParametro, float valor
     }
 }
 
-OchoProcessor::Foto OchoProcessor::tomarFoto() const
+int OchoProcessor::asignarPad (int pista, int nota)
+{
+    int otra = -1;
+
+    for (int i = 0; i < numPistas; ++i)
+        if (i != pista && pads[(size_t) i] == nota)
+        {
+            pads[(size_t) i] = pads[(size_t) pista].load();     // se queda con el que esta deja
+            otra = i;
+        }
+
+    pads[(size_t) pista] = nota;
+    pedirGolpe[(size_t) pista] = true;
+    avisarCambio();
+    return otra;
+}
+
+void OchoProcessor::grabar (bool prendido)
+{
+    grabando = prendido;
+
+    if (prendido)
+        startTimerHz (30);      // funciona aunque la ventana esté cerrada
+
+    ++cambios;
+}
+
+void OchoProcessor::timerCallback()
+{
+    if (! grabando)
+        stopTimer();
+
+    escribirLoGrabado();
+}
+
+void OchoProcessor::escribirLoGrabado()
+{
+    bool cambio = false;
+    cola.read (cola.getNumReady()).forEach ([&] (int i) { cambio = escribirGolpe (grabados[(size_t) i]) || cambio; });
+
+    if (cambio)
+        avisarCambio();
+}
+
+bool OchoProcessor::escribirGolpe (const Grabado& golpe)
+{
+    auto& patron = patrones[(size_t) golpe.patron];
+    const int s = (int) (golpe.paso % golpe.numPasos);
+    const auto numero = golpe.paso / golpe.numPasos;
+    const auto antes = patron.leer (golpe.pista, s);
+    auto nuevo = antes.prendido ? antes : motor::Paso();     // si ya había uno, solo cambia su fuerza
+    nuevo.prendido = true;
+    nuevo.fuerza = golpe.fuerza;
+
+    if (nuevo.empacar() == antes.empacar())
+        return false;
+
+    auto& vuelta = vueltas[(size_t) golpe.pista];
+
+    if (vuelta.patron != golpe.patron || vuelta.numero != numero || vuelta.tanda != golpe.tanda)
+    {
+        auto foto = tomarFoto (golpe.patron);
+        foto.soloPista = golpe.pista;
+        guardarEnHistorial (foto);
+        vuelta = { golpe.patron, numero, golpe.tanda };
+    }
+
+    // Un tresillo tapa el paso que le sigue: ahí el golpe nuevo no sonaría.
+    if (s % motor::pasosPorCompas > 0)
+        if (auto previo = patron.leer (golpe.pista, s - 1); previo.redoble == motor::Redoble::tresillo)
+        {
+            previo.redoble = motor::Redoble::doble;
+            patron.escribir (golpe.pista, s - 1, previo);
+        }
+
+    patron.escribir (golpe.pista, s, nuevo);
+    return true;
+}
+
+OchoProcessor::Foto OchoProcessor::tomarFoto (int numero) const
 {
     Foto foto;
-    foto.patron = numPatronEnPantalla();
+    foto.patron = numero;
     const auto& patron = patrones[(size_t) foto.patron];
     foto.numPasos = patron.numPasos;
     foto.lleno = true;
@@ -517,6 +720,9 @@ void OchoProcessor::guardarEnHistorial (const Foto& foto)
         historial.erase (historial.begin());
 
     historial.push_back (foto);
+
+    if (foto.soloPista < 0)
+        vueltas = {};       // lo que se grabe después se deshace aparte
 }
 
 void OchoProcessor::copiarPatron()      { copia = tomarFoto(); }
@@ -550,6 +756,8 @@ void OchoProcessor::limpiarPatron()
 
 juce::String OchoProcessor::deshacer()
 {
+    escribirLoGrabado();        // lo que se acaba de tocar también cuenta
+
     if (historial.empty())
         return {};
 
@@ -558,6 +766,7 @@ juce::String OchoProcessor::deshacer()
 
     const auto anterior = historial.back();
     historial.pop_back();
+    vueltas = {};
 
     if (anterior.soloSonidos)
         return regresarSonidos (anterior);
@@ -565,6 +774,14 @@ juce::String OchoProcessor::deshacer()
     // Enseña el patrón que regresa, por si ya estaba viendo otro.
     seguido = -1;
     ponerParametro ("patron", (float) anterior.patron);
+
+    if (anterior.soloPista >= 0)
+    {
+        auto actual = tomarFoto (anterior.patron);
+        actual.pasos[(size_t) anterior.soloPista] = anterior.pasos[(size_t) anterior.soloPista];
+        ponerFoto (actual, anterior.patron);
+        return txt ("Se quitó lo último que grabaste en ") + nombreDePista (anterior.soloPista) + ".";
+    }
 
     if (anterior.genero != Foto::mismoGenero)
         generoElegido = anterior.genero;
@@ -1409,6 +1626,7 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
         pista.setProperty ("tipo", tipos[(size_t) i].load(), nullptr);
         pista.setProperty ("nota", notas[(size_t) i].load(), nullptr);
         pista.setProperty ("candado", pistaCerrada (i), nullptr);
+        pista.setProperty ("pad", padDePista (i), nullptr);
 
         if (const auto sonido = sonidoDePista (i); sonido.nombre.isNotEmpty())
         {
@@ -1462,6 +1680,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
         parametros.replaceState (guardados.createCopy());
 
     seguido = -1;
+    grabando = false;
     porAbrir = (bool) raiz["porAbrir"];
 
     generoElegido = nombresDeGeneros().indexOf (raiz["genero"].toString());
@@ -1484,6 +1703,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             tipos[i] = juce::jlimit (0, nombresDeTipos().size() - 1, (int) hijo["tipo"]);
             notas[i] = juce::jlimit (0, 127, (int) hijo["nota"]);
             cerradas[i] = (bool) hijo["candado"];     // los proyectos de antes no lo traen: abierto
+            pads[i] = juce::jlimit (0, 127, (int) hijo.getProperty ("pad", primerPad + (int) i));
             ordenes[i] = -1;
             const juce::ScopedLock candado (candadoNombres);
             nombres[i] = hijo["nombre"].toString();

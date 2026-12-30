@@ -31,6 +31,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Sonidos de Omnisphere desde el plugin (30 de diciembre de 2026): él escoge librerías (siempre salen las 22), cada pista tiene flechas para probar sus sonidos y "Nuevos sonidos" le cambia el sonido a las pistas sin candado, todos de una misma librería. El Match de Omnisphere no se puede pedir desde fuera: lo parecido es la librería.
 - Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo, Efecto y Otro.
 - Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
+- Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -41,6 +42,7 @@ No los ha confirmado. Pregúntale cuando llegues a cada uno.
 - Todas mandan la nota 60 (C5 en FL), el tono original del sonido. Se puede cambiar por pista.
 - La nota de Otro dura hasta su siguiente golpe, máximo un compás: los pads y las voces tardan en entrar.
 - Trae 15 géneros como patrones base (en `Resources/generos.json`).
+- Los pads de fábrica son las notas 36 a 43 (el banco A del MPK); **Pads** los asigna tocándolos y se guardan con el proyecto. Grabar solo agrega: el golpe va al paso más cercano con su fuerza y, si ya había uno, cambia solo la fuerza. El candado no lo impide y Deshacer quita la última vuelta de una pista. Grabar no se guarda: el proyecto abre con él apagado.
 - Dos modos:
   - **Libre**, el de fábrica: con Play suena el patrón que está en pantalla.
   - **Canción**: solo suena mientras hay una nota en el piano roll del plugin, y la nota escoge el patrón: C5 toca el A, C#5 el B, D5 el C y así hasta G5, que toca el H. Cada nota arranca el patrón desde el paso 1 y, si dura más, da vueltas. Así cada sección de la rola es un patrón de FL en el playlist.
@@ -144,13 +146,15 @@ target_link_libraries(Ocho
 Motor:
 - El azar sale de un hash de semilla + pista + número de paso, no de un generador con estado. Así da lo mismo cómo corte FL los bloques.
 - Los golpes se buscan por su tiempo **final**. En cada bloque revisa también 2 pasos antes y 1 después, porque el swing, el humano y los tresillos los mueven.
+- Un golpe tocado a mano entra con `Reproductor::golpear`, partiendo el bloque en su muestra. Al grabarlo, `AjustesPista::saltar` calla ese paso en esa vuelta: si se adelantó tantito, sonaría dos veces.
 - Si el bloque empieza donde acabó el anterior (menos de 1.5 muestras de diferencia), sigue desde ese fin. Si brincó (loop, Stop, clic en otra parte), apaga las notas y arranca de ahí.
 - Toda nota que se prende se apaga: al cumplir su largo, con Stop, en el loop y al cambiar de patrón.
 
 `processBlock`:
 - Sin memoria dinámica, candados, archivos ni mensajes a consola.
 - FL cambia el tamaño del bloque en cada llamada y puede bajar a 1 muestra. Avanza el tiempo con las muestras de esa llamada, nunca con el tamaño de `prepareToPlay`.
-- Quita del `MidiBuffer` las notas que entran. Son para escoger patrón y no deben llegarle a Omnisphere.
+- Quita del `MidiBuffer` las notas que entran. Son pads o escogen patrón, y no deben llegarle a Omnisphere. Los pads se reconocen por su nota, no por su canal; en modo Canción, de C5 a G5 siempre escogen patrón.
+- Lo grabado sale por una cola sin candados y un `Timer` del procesador lo escribe en la cuadrícula, aunque la ventana esté cerrada.
 - La cuadrícula se edita mientras suena: guarda cada paso empacado en un `std::atomic<uint32_t>` (prendido, fuerza, probabilidad, redoble).
 
 Guardado:
@@ -194,6 +198,7 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 
 - En modo Pattern, FL da vueltas al largo de su propio patrón y la posición regresa al inicio. Un patrón nuestro de 2 compases debe oírse completo aunque el de FL dure 1. En modo Libre, toma de FL la posición dentro del compás y cuenta los compases desde el Play. Compruébalo en FL.
 - Si en FL está apagada la opción "Play truncated notes" (Audio settings, sección Mixer), una nota que empezó antes de donde se le dio Play no se manda. En modo Canción eso deja callada la batería al arrancar a media sección. Se arregla prendiendo esa opción o con una nota por vuelta del patrón.
+- FL le manda los pads al canal escogido en el Channel Rack. Para que siempre le lleguen al plugin: clic derecho en su canal > **Receive notes from** > el controlador. Se graba con el botón del plugin y no con el de FL: ese apunta los pads en el piano roll y sonarían dos veces.
 - Patcher puede llamar a `process()` antes de activar el plugin (lo dice el código de JUCE). Deja todo listo desde el constructor.
 
 ## Fases

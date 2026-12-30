@@ -74,6 +74,7 @@ struct AjustesPista
     double swing = 0.0;         // 0 a 60
     int nota = 60;
     bool mute = false;
+    std::int64_t saltar = -1;   // el paso que en esta vuelta ya se tocó a mano
 };
 
 struct Ajustes
@@ -90,6 +91,35 @@ struct Golpe
     double largo = 0.0;         // negras
     float fuerza = 0.0f;
 };
+
+// Lo que dura una nota, en negras.
+inline double largoDe (Tipo tipo, int total = 1)
+{
+    // Un bajo tan corto sonaría cortado: dura un tiempo o hasta su siguiente golpe.
+    // En Otro van pads y voces, que tardan en entrar: hasta un compás.
+    const double pasos = total > 1 ? 0.3
+                       : tipo == Tipo::bajo ? 4.0
+                       : tipo == Tipo::otro ? (double) pasosPorCompas : 0.5;
+    return pasos * negrasPorPaso;
+}
+
+// Lo que el swing atrasa a los pasos de en medio, en pasos.
+inline double atrasoDeSwing (double swing)
+{
+    return std::clamp (swing, 0.0, 60.0) / 100.0 * 0.5;
+}
+
+// El paso al que va un golpe tocado a mano.
+inline std::int64_t pasoMasCercano (double negras, double swing)
+{
+    const double t = std::max (0.0, negras) / negrasPorPaso;
+    const auto lejos = [t, atraso = atrasoDeSwing (swing)] (std::int64_t s)
+    {
+        return std::abs ((double) s + (s % 2 == 1 ? atraso : 0.0) - t);
+    };
+    const auto antes = (std::int64_t) std::floor (t);
+    return lejos (antes) <= lejos (antes + 1) ? antes : antes + 1;
+}
 
 // Compás en el que cae un fill pedido en esta posición.
 inline std::int64_t compasParaFill (double negras)
@@ -180,6 +210,15 @@ inline double dinamica (Dinamica tipo, const Ajustes& a, int pista, std::int64_t
 }
 }
 
+// Con qué fuerza se guarda un golpe tocado a mano para que después suene igual: la
+// dinámica de su pista la va a multiplicar. La Humana es al azar y no se puede compensar.
+inline int fuerzaParaGrabar (const Ajustes& a, int pista, std::int64_t s, double fuerza)
+{
+    const auto tipo = a.pistas[(std::size_t) pista].dinamica;
+    const double multiplica = tipo == Dinamica::humana ? 1.0 : detalle::dinamica (tipo, a, pista, s, 0, 1);
+    return std::clamp ((int) std::lround (fuerza * 100.0 / multiplica), 5, 100);
+}
+
 // Llama a emitir (Golpe) por cada golpe de la pista cuyo tiempo final cae en
 // [inicio, fin), en orden.
 template <typename Emitir>
@@ -194,7 +233,7 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
 
     const int numPasos = std::clamp (patron.numPasos.load (std::memory_order_relaxed), 1, maxPasos);
     const double humano = std::clamp (a.humano, 0.0, 100.0) / 100.0;
-    const double swing = std::clamp (ajustes.swing, 0.0, 60.0) / 100.0 * 0.5;
+    const double swing = atrasoDeSwing (ajustes.swing);
 
     // Swing, humano y tresillos mueven los golpes: mira 2 pasos antes y 1 después.
     const auto primero = std::max<std::int64_t> (0, (std::int64_t) std::floor (inicio / negrasPorPaso) - 2);
@@ -207,7 +246,7 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
         int total = 1;
         double separacion = 0.0;    // pasos
 
-        if (fill && ajustes.tipo == Tipo::hatCerrado)
+        if (s == ajustes.saltar || (fill && ajustes.tipo == Tipo::hatCerrado))
             continue;
 
         const bool redobla = fill && (ajustes.tipo == Tipo::snare || ajustes.tipo == Tipo::tom);
@@ -259,12 +298,7 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
                                 + humano * 0.15 * (2.0 * azar (a.semilla, pista, s, Uso::fuerza, g) - 1.0);
 
             golpe.fuerza = (float) std::clamp (fuerza, 0.08, 1.0);
-            // Un bajo tan corto sonaría cortado: dura un tiempo o hasta su siguiente golpe.
-            // En Otro van pads y voces, que tardan en entrar: hasta un compás.
-            const double pasos = total > 1 ? 0.3
-                               : ajustes.tipo == Tipo::bajo ? 4.0
-                               : ajustes.tipo == Tipo::otro ? (double) pasosPorCompas : 0.5;
-            golpe.largo = pasos * negrasPorPaso;
+            golpe.largo = largoDe (ajustes.tipo, total);
             emitir (golpe);
         }
     }
@@ -290,22 +324,33 @@ public:
     {
         for (int pista = 0; pista < numPistas; ++pista)
         {
-            auto& voz = voces[(std::size_t) pista];
-
             // Las notas largas se callan en cuanto le pone Mute.
             if (a.pistas[(std::size_t) pista].mute)
-                apagar (voz, pista, inicio, emitir);
+                apagar (voces[(std::size_t) pista], pista, inicio, emitir);
 
-            golpes (patron, a, pista, inicio, fin, [&] (const Golpe& golpe)
-            {
-                apagar (voz, pista, std::min (voz.apagarEn, golpe.tiempo), emitir);
-                voz = { true, a.pistas[(std::size_t) pista].nota, golpe.tiempo + golpe.largo };
-                emitir (Nota { golpe.tiempo, pista, voz.nota, golpe.fuerza, true });
-            });
-
-            if (voz.apagarEn < fin)
-                apagar (voz, pista, std::max (inicio, voz.apagarEn), emitir);
+            golpes (patron, a, pista, inicio, fin, [&] (const Golpe& golpe) { golpear (a, pista, golpe, emitir); });
         }
+
+        apagarVencidas (inicio, fin, emitir);
+    }
+
+    // Un golpe suelto, del patrón o tocado a mano. Corta el anterior de su pista.
+    template <typename Emitir>
+    void golpear (const Ajustes& a, int pista, const Golpe& golpe, Emitir&& emitir)
+    {
+        auto& voz = voces[(std::size_t) pista];
+        apagar (voz, pista, std::min (voz.apagarEn, golpe.tiempo), emitir);
+        voz = { true, a.pistas[(std::size_t) pista].nota, golpe.tiempo + golpe.largo };
+        emitir (Nota { golpe.tiempo, pista, voz.nota, golpe.fuerza, true });
+    }
+
+    // Las notas que ya cumplieron su largo.
+    template <typename Emitir>
+    void apagarVencidas (double inicio, double fin, Emitir&& emitir)
+    {
+        for (int pista = 0; pista < numPistas; ++pista)
+            if (auto& voz = voces[(std::size_t) pista]; voz.apagarEn < fin)
+                apagar (voz, pista, std::max (inicio, voz.apagarEn), emitir);
     }
 
     template <typename Emitir>

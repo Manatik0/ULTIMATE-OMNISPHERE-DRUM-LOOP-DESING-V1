@@ -275,6 +275,117 @@ void probarLargos()
     revisar (salen.size() == 2 && ! salen[1].prende && cerca (salen[1].tiempo, 0.5), "Mute no calla la nota larga");
 }
 
+// Golpes tocados a mano, con los pads.
+void probarPads()
+{
+    std::puts ("Golpes a mano: su paso, su fuerza y que no se dupliquen");
+
+    const struct { double pasos, swing; long long paso; } casos[] = {
+        { 0.0, 0, 0 },   { 0.49, 0, 0 },  { 0.51, 0, 1 },  { 3.9, 0, 4 },    { 4.2, 0, 4 },   { -0.1, 0, 0 },
+        { 15.6, 0, 16 }, { 5.3, 60, 5 },  { 5.05, 60, 5 }, { 4.6, 60, 4 },   { 4.7, 60, 5 },  { 5.6, 60, 5 },
+        { 5.7, 60, 6 },  { 6.6, 60, 6 },  { 4.6, 0, 5 },   { 1000.4, 0, 1000 } };
+
+    for (const auto& c : casos)
+        revisar (pasoMasCercano (c.pasos * 0.25, c.swing) == c.paso, "paso de un golpe en " + std::to_string (c.pasos) + " con swing " + std::to_string (c.swing));
+
+    // Grabado y repetido por el patrón, suena con la fuerza que se tocó, si la dinámica la alcanza.
+    Patron p;
+    Ajustes a;
+    for (const auto d : { Dinamica::plana, Dinamica::acentos, Dinamica::ola, Dinamica::rebote })
+    {
+        a.pistas[0].dinamica = d;
+        for (int s = 0; s < 32; ++s)
+        {
+            llenar (p, 0, {});
+            p.escribir (0, s, { true, fuerzaParaGrabar (a, 0, s, 0.5), 100, Redoble::ninguno });
+            const auto g = juntar (p, a, 0, 0.0, 8.0);
+            revisar (g.size() == 1 && std::abs (g[0].fuerza - 0.5) < 0.011, "la fuerza grabada cambia con la dinámica " + std::to_string ((int) d));
+            revisar (fuerzaParaGrabar (a, 0, s, 1.0) == 100 && fuerzaParaGrabar (a, 0, s, 0.001) == 5, "fuerza grabada fuera de rango");
+        }
+    }
+
+    // El paso tocado a mano se calla en esa vuelta, no en la siguiente.
+    a = {};
+    p.numPasos = 16;
+    llenar (p, 0, { true, 80, 100, Redoble::ninguno });
+    llenar (p, 1, { true, 80, 100, Redoble::ninguno });
+    a.pistas[0].saltar = 20;
+    const auto conHueco = juntar (p, a, 0, 0.0, 12.0);
+    revisar (conHueco.size() == 47, "saltar quita más de un paso");
+    for (const auto& g : conHueco)
+        revisar (! cerca (g.tiempo, 5.0), "el paso que ya se tocó suena otra vez");
+    revisar (juntar (p, a, 1, 0.0, 12.0).size() == 48, "saltar tocó otra pista");
+
+    // Con golpes a mano en cualquier lugar, da lo mismo cómo se corten los bloques.
+    for (unsigned caso = 0; caso < 8; ++caso)
+    {
+        revolver (p, a, 40 + caso);
+        std::mt19937 r (caso);
+        std::vector<Nota> aMano;        // en orden
+        for (double t = 0.1; t < 15.9; t += 0.01 * (double) (1 + r() % 60u))
+            aMano.push_back ({ t, (int) (r() % 8u), 0, 0.5f, true });
+
+        std::vector<std::vector<Nota>> base;
+        for (const double bloque : { 0.02, 0.0007, 0.37 })
+        {
+            std::vector<std::vector<Nota>> salen ((size_t) numPistas);
+            const auto anotar = [&] (const Nota& n) { salen[(size_t) n.pista].push_back (n); };
+            Reproductor rep;
+            double hecho = 0.0;
+            size_t sigue = 0;
+            for (double fin = bloque; hecho < 16.0; fin += bloque)
+            {
+                for (; sigue < aMano.size() && aMano[sigue].tiempo < fin; ++sigue)
+                {
+                    const auto& n = aMano[sigue];
+                    rep.procesar (p, a, hecho, n.tiempo, anotar);
+                    rep.golpear (a, n.pista, { n.tiempo, largoDe (a.pistas[(size_t) n.pista].tipo), n.fuerza }, anotar);
+                    hecho = n.tiempo;
+                }
+                rep.procesar (p, a, hecho, std::min (16.0, fin), anotar);
+                hecho = fin;
+            }
+            rep.apagarTodo (16.0, anotar);
+
+            size_t deMano = 0;
+            for (const auto& notas : salen)
+            {
+                revisar (notas.size() % 2 == 0, "golpe a mano colgado");
+                for (size_t i = 0; i < notas.size(); ++i)
+                {
+                    revisar (notas[i].prende == (i % 2 == 0) && (i == 0 || notas[i].tiempo >= notas[i - 1].tiempo - 1.0e-9), "golpe a mano fuera de orden");
+                    deMano += notas[i].prende && notas[i].fuerza == 0.5f ? 1 : 0;
+                }
+            }
+            revisar (deMano >= aMano.size(), "se perdió un golpe a mano");
+
+            if (base.empty())
+                base = salen;
+
+            bool igual = true;
+            for (size_t pista = 0; pista < salen.size(); ++pista)
+            {
+                igual = igual && salen[pista].size() == base[pista].size();
+                for (size_t i = 0; igual && i < salen[pista].size(); ++i)
+                    igual = cerca (salen[pista][i].tiempo, base[pista][i].tiempo) && salen[pista][i].prende == base[pista][i].prende;
+            }
+            revisar (igual, "con golpes a mano cambia según el bloque, caso " + std::to_string (caso));
+        }
+    }
+
+    // Sin patrón, las notas a mano también se apagan.
+    std::vector<Nota> salen;
+    const auto anotar = [&] (const Nota& n) { salen.push_back (n); };
+    Reproductor rep;
+    a = {};
+    rep.golpear (a, 0, { 1.0, largoDe (Tipo::kick), 0.7f }, anotar);
+    rep.apagarVencidas (1.0, 1.1, anotar);
+    revisar (salen.size() == 1, "se apagó antes de tiempo");
+    rep.apagarVencidas (1.1, 1.2, anotar);
+    rep.apagarVencidas (1.2, 9.0, anotar);
+    revisar (salen.size() == 2 && ! salen[1].prende && cerca (salen[1].tiempo, 1.125), "no se apagó sola");
+}
+
 void probarPatron()
 {
     std::puts ("Pasos empacados y vueltas del patrón");
@@ -308,6 +419,7 @@ int main()
     probarGroove();
     probarFill();
     probarLargos();
+    probarPads();
     probarBloques();
     std::printf ("%s: %d revisiones, %d fallas\n", fallas == 0 ? "TODO BIEN" : "HAY FALLAS", revisiones, fallas);
     return fallas == 0 ? 0 : 1;

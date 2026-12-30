@@ -13,13 +13,15 @@
 // Los textos del código van en UTF-8.
 inline juce::String txt (const char* t) { return juce::String::fromUTF8 (t); }
 
-class OchoProcessor final : public juce::AudioProcessor
+class OchoProcessor final : public juce::AudioProcessor,
+                            private juce::Timer
 {
 public:
     static constexpr int numPatrones = 8;
     enum Modo { libre, cancion };
 
     OchoProcessor();
+    ~OchoProcessor() override                                   { stopTimer(); }
 
     void prepareToPlay (double, int) override {}
     void releaseResources() override {}
@@ -98,6 +100,15 @@ public:
     juce::String escogerSonido (int pista, int indice);
     juce::String nuevosSonidos (juce::Random& azar);
 
+    // Pads del controlador: cada uno toca su pista, también con FL en Stop. Con Grabar
+    // prendido, lo que se toca cae en el paso más cercano de la cuadrícula y las vueltas
+    // se van sumando. El candado no lo impide.
+    int padDePista (int pista) const                            { return pads[(size_t) pista]; }    // su nota
+    int asignarPad (int pista, int nota);       // regresa la pista que lo traía, o -1
+    bool estaGrabando() const                                   { return grabando; }
+    void grabar (bool prendido);
+    void escribirLoGrabado();                   // se llama sola mientras graba
+
     void copiarPatron();
     void pegarPatron();
     void limpiarPatron();
@@ -116,6 +127,9 @@ public:
     std::atomic<bool> pedirFill { false };      // lo prende el botón
     std::atomic<bool> fillPendiente { false };
     std::atomic<int> cambios { 0 };             // sube con cada cambio que la ventana debe pintar
+    std::atomic<bool> aprendiendo { false };    // los pads no suenan: dicen cuál son en padTocado
+    std::atomic<int> padTocado { -1 };
+    std::array<std::atomic<int>, motor::numPistas> toques {};   // sube con cada golpe a mano
 
 private:
     using Valor = std::atomic<float>*;
@@ -134,9 +148,18 @@ private:
         bool regresaAjustes = false;    // Deshacer las pone solo si lo que se hizo las cambió
         std::array<sonidos::Sonido, motor::numPistas> sonidos;
         bool soloSonidos = false;       // Deshacer regresa los sonidos y no toca los golpes
+        int soloPista = -1;             // Deshacer regresa solo los golpes de esta
     };
 
-    Foto tomarFoto() const;
+    // Un golpe grabado, camino al hilo de la ventana.
+    struct Grabado { int patron = 0, pista = 0, numPasos = 32, fuerza = 82; std::int64_t paso = 0; std::uint32_t tanda = 0; };
+    // Cada vuelta de cada pista se deshace por separado.
+    struct Vuelta { int patron = -1; std::int64_t numero = -1; std::uint32_t tanda = 0; };
+
+    void timerCallback() override;
+    bool escribirGolpe (const Grabado& golpe);
+    Foto tomarFoto() const                                      { return tomarFoto (numPatronEnPantalla()); }
+    Foto tomarFoto (int patron) const;
     void ponerFoto (const Foto& foto, int patron);
     void guardarEnHistorial (const Foto& foto);
     Foto armarGenero (int indice, bool conAjustes, juce::StringArray& sinPista);
@@ -153,11 +176,15 @@ private:
     void tocar (juce::MidiBuffer& midi, int patron, double inicio, double posicion, double fin,
                 double negrasPorMuestra, int primeraMuestra, int muestras);
     void tocarLibre (juce::MidiBuffer& midi, double ppq, double negrasPorMuestra, int muestras);
-    void tocarCancion (juce::MidiBuffer& midi, const juce::MidiBuffer& entrada, double negrasPorMuestra, int muestras);
+    void tocarCancion (juce::MidiBuffer& midi, double negrasPorMuestra, int muestras);
+    void tocarEnStop (juce::MidiBuffer& midi, int muestras);
+    int pistaDePad (const juce::MidiMessage& mensaje);
+    void golpear (juce::MidiBuffer& midi, int pista, float fuerza, int patron, double tiempo, int muestra);
+    void probar (juce::MidiBuffer& midi, int pista, float fuerza, int muestra);
     void apagarTodo (juce::MidiBuffer& midi, int muestra);
     void detener (juce::MidiBuffer& midi);
     void mandarOrdenes (juce::MidiBuffer& midi, int muestras);
-    void tocarPruebas (juce::MidiBuffer& midi, int muestras);
+    void tocarPruebas (juce::MidiBuffer& midi, int primeraMuestra, int muestras);
     void callarPruebas (juce::MidiBuffer& midi);
 
     Valor pPatron = nullptr, pModo = nullptr, pHumano = nullptr, pFill = nullptr;
@@ -168,6 +195,11 @@ private:
     std::array<std::atomic<int>, motor::numPistas> ordenes {};      // lugar en la lista; -1 = ninguna
     std::array<std::atomic<bool>, motor::numPistas> pedirPrueba {}; // que se oiga al cambiarlo
     std::atomic<bool> porAbrir { false };
+    std::array<std::atomic<int>, motor::numPistas> pads {};
+    std::array<std::atomic<bool>, motor::numPistas> pedirGolpe {};  // que se oiga el pad recién asignado
+    std::atomic<bool> grabando { false };
+    juce::AbstractFifo cola { 256 };                                // del hilo de audio al de la ventana
+    std::array<Grabado, 256> grabados;
 
     juce::CriticalSection candadoNombres;       // de lo que sigue; el hilo de audio no lo toca
     std::array<juce::String, motor::numPistas> nombres;
@@ -179,6 +211,7 @@ private:
     juce::var generos;
     Foto copia;
     std::vector<Foto> historial;                // para Deshacer, el más nuevo al final
+    std::array<Vuelta, motor::numPistas> vueltas;   // la última que se guardó en el historial
     std::atomic<int> generoElegido { -1 };
 
     // Solo del hilo de audio.
@@ -191,6 +224,7 @@ private:
     double finMotor = 0.0;          // lo mismo en el tiempo del motor
     double desfase = 0.0;           // tiempo del motor = ppq + desfase
     int notaActiva = -1;            // modo Canción
+    std::uint32_t tanda = 0;        // sube cada vez que el tiempo vuelve a empezar
     struct Orden { int lugar = -1, faltan = 0; int canal() const { return sonidos::Lista::primerCanal + lugar / 128; } };
     std::array<Orden, motor::numPistas> mandadas;
     struct Prueba { int faltan = 0, nota = 60; bool suena = false; };   // faltan: muestras
