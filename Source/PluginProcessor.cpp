@@ -351,6 +351,12 @@ void OchoProcessor::cambiarNota (int pista, int nota)
     avisarCambio();
 }
 
+void OchoProcessor::cerrarPista (int pista, bool cerrada)
+{
+    cerradas[(size_t) pista] = cerrada;
+    avisarCambio();
+}
+
 void OchoProcessor::ponerParametro (const juce::String& idParametro, float valorReal)
 {
     if (auto* parametro = parametros.getParameter (idParametro))
@@ -658,8 +664,8 @@ OchoProcessor::Foto OchoProcessor::armarGenero (int indice, bool conAjustes, juc
     // A todas, también a las que el género no usa: que no quede swing del anterior.
     if (conAjustes)
         for (int i = 0; i < numPistas; ++i)
-            ponerParametro (id ("swing", i), swing);
-
+            if (! pistaCerrada (i))
+                ponerParametro (id ("swing", i), swing);
 
     for (const auto& sonido : sonidos->getProperties())
     {
@@ -699,7 +705,7 @@ OchoProcessor::Foto OchoProcessor::armarGenero (int indice, bool conAjustes, juc
             }
         }
 
-        if (! conAjustes)
+        if (! conAjustes || pistaCerrada (pista))
             continue;
 
         const bool varia = esRim || tipo == motor::Tipo::hatCerrado || tipo == motor::Tipo::hatAbierto
@@ -711,16 +717,64 @@ OchoProcessor::Foto OchoProcessor::armarGenero (int indice, bool conAjustes, juc
     return nueva;
 }
 
+int OchoProcessor::cuantasCerradas() const
+{
+    int n = 0;
+    for (const auto& cerrada : cerradas)
+        n += cerrada ? 1 : 0;
+    return n;
+}
+
+// Regresa a las pistas con candado los golpes que tenían.
+void OchoProcessor::respetarCandados (Foto& nueva, const Foto& anterior) const
+{
+    using motor::Paso;
+
+    for (int i = 0; i < numPistas; ++i)
+        if (pistaCerrada (i))
+            nueva.pasos[(size_t) i] = anterior.pasos[(size_t) i];
+
+    // El hat abierto y el cerrado no suenan a la vez: cede el que no tiene candado.
+    for (int i = 0; i < numPistas; ++i)
+        for (int j = 0; j < numPistas; ++j)
+        {
+            const auto a = tipoDePista (i), b = tipoDePista (j);
+            const bool sonHats = (a == motor::Tipo::hatCerrado && b == motor::Tipo::hatAbierto)
+                              || (a == motor::Tipo::hatAbierto && b == motor::Tipo::hatCerrado);
+
+            if (sonHats && pistaCerrada (i) && ! pistaCerrada (j))
+                for (size_t s = 0; s < (size_t) motor::maxPasos; ++s)
+                    if (Paso::desempacar (nueva.pasos[(size_t) i][s]).prendido)
+                        nueva.pasos[(size_t) j][s] = 0u;
+        }
+}
+
 juce::String OchoProcessor::cargarGenero (int indice)
 {
+    const int numCerradas = cuantasCerradas();
+
+    if (numCerradas == numPistas)
+        return txt ("Todas las pistas tienen candado. Abre alguna para cambiar el ritmo.");
+
     juce::StringArray sinPista;
     auto anterior = tomarFoto();        // antes de que el género mueva las perillas
     anterior.regresaAjustes = true;
     anterior.genero = generoElegido;
-    const auto nueva = armarGenero (indice, true, sinPista);
+    auto nueva = armarGenero (indice, true, sinPista);
 
     if (! nueva.lleno)
         return txt ("No se pudo leer el género.");
+
+    if (numCerradas > 0)
+    {
+        // Lo que tiene candado sigue midiendo lo mismo; el género, de 2 compases, se repite.
+        nueva.numPasos = anterior.numPasos;
+        for (auto& pista : nueva.pasos)
+            for (size_t s = 32; s < pista.size(); ++s)
+                pista[s] = pista[s - 32];
+
+        respetarCandados (nueva, anterior);
+    }
 
     guardarEnHistorial (anterior);
     generoElegido = indice;
@@ -741,23 +795,61 @@ juce::String OchoProcessor::cargarGenero (int indice)
 // primer bombo, tarolas y claps) se queda, y lo demás cambia en cada clic.
 juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
 {
-    using motor::Paso;
-    using motor::Redoble;
-    using motor::Tipo;
-    constexpr int largo = 32;       // lo que miden los géneros
+    if (cuantasCerradas() == numPistas)
+        return txt ("Todas las pistas tienen candado. Abre alguna para cambiar el ritmo.");
 
     const bool cualquiera = generoElegido < 0;
     const int indice = cualquiera ? azar.nextInt (juce::jmax (1, nombresDeGeneros().size())) : generoElegido.load();
     juce::StringArray sinPista;
     auto anterior = tomarFoto();        // antes de que el género mueva las perillas
     anterior.regresaAjustes = cualquiera;
-    const auto base = armarGenero (indice, cualquiera, sinPista);
+    auto base = armarGenero (indice, cualquiera, sinPista);
 
     if (! base.lleno)
         return txt ("No se pudo leer el género.");
 
+    base.numPasos = anterior.numPasos;
+    respetarCandados (base, anterior);      // así el bombo nuevo esquiva la tarola con candado
+
+    // Con pocas pistas abiertas puede salir lo mismo que ya estaba: se intenta otra vez.
+    const auto cambio = [&anterior] (const Foto& foto)
+    {
+        for (size_t i = 0; i < foto.pasos.size(); ++i)
+            for (size_t s = 0; s < (size_t) foto.numPasos; ++s)
+                if (foto.pasos[i][s] != anterior.pasos[i][s])
+                    return true;
+        return false;
+    };
+
+    Foto nueva;
+
+    for (int intento = 0; intento < 40; ++intento)
+    {
+        nueva = variar (base, azar);
+        respetarCandados (nueva, anterior);
+
+        if (cambio (nueva))
+            break;
+    }
+
+    if (! cualquiera && ! cambio (nueva))
+        return txt ("Este género no usa las pistas que dejaste abiertas. Abre otro candado.");
+
+    guardarEnHistorial (anterior);
+    ponerFoto (nueva, anterior.patron);
+
+    const auto genero = generos["generos"][indice];
+    return txt ("Ritmo nuevo de ") + genero["nombre"].toString() + " (" + genero["bpm"].toString()
+         + txt (" bpm). Con Deshacer regresa el anterior.");
+}
+
+OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar) const
+{
+    using motor::Paso;
+    using motor::Redoble;
+    using motor::Tipo;
+    constexpr int largo = 32;       // lo que miden los géneros
     auto nueva = base;
-    nueva.numPasos = anterior.numPasos;
 
     const auto toca = [&azar] (double probabilidad) { return azar.nextDouble() < probabilidad; };
     const auto pistaDe = [this] (Tipo tipo)
@@ -901,12 +993,7 @@ juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
             if (leer (nueva, abierto, s).prendido)
                 poner (cerrado, s, false);
 
-    guardarEnHistorial (anterior);
-    ponerFoto (nueva, anterior.patron);
-
-    const auto genero = generos["generos"][indice];
-    return txt ("Ritmo nuevo de ") + genero["nombre"].toString() + " (" + genero["bpm"].toString()
-         + txt (" bpm). Con Deshacer regresa el anterior.");
+    return nueva;
 }
 
 //==============================================================================
@@ -924,6 +1011,7 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
         pista.setProperty ("nombre", nombreDePista (i), nullptr);
         pista.setProperty ("tipo", tipos[(size_t) i].load(), nullptr);
         pista.setProperty ("nota", notas[(size_t) i].load(), nullptr);
+        pista.setProperty ("candado", pistaCerrada (i), nullptr);
         raiz.appendChild (pista, nullptr);
     }
 
@@ -973,6 +1061,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             const auto i = (size_t) numPista++;
             tipos[i] = juce::jlimit (0, nombresDeTipos().size() - 1, (int) hijo["tipo"]);
             notas[i] = juce::jlimit (0, 127, (int) hijo["nota"]);
+            cerradas[i] = (bool) hijo["candado"];     // los proyectos de antes no lo traen: abierto
             const juce::ScopedLock candado (candadoNombres);
             nombres[i] = hijo["nombre"].toString();
         }

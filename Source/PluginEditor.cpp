@@ -121,6 +121,35 @@ public:
     }
 };
 
+// Un candado dibujado: cerrado y de color, o abierto y gris.
+struct BotonCandado final : juce::Button
+{
+    BotonCandado() : juce::Button ("candado") { setClickingTogglesState (true); }
+
+    void paintButton (juce::Graphics& g, bool encima, bool) override
+    {
+        const bool cerrado = getToggleState();
+        const auto centro = getLocalBounds().toFloat().getCentre();
+        const float x = centro.x, y = centro.y + 3.5f;
+
+        juce::Path arco;
+        const float giro = juce::MathConstants<float>::halfPi;
+        arco.addCentredArc (x, y - 6.0f, 3.8f, 4.0f, 0.0f, -giro, giro, true);
+        arco.startNewSubPath (x - 3.8f, y - 6.0f);
+        arco.lineTo (x - 3.8f, y - 3.0f);
+
+        if (cerrado)
+        {
+            arco.startNewSubPath (x + 3.8f, y - 6.0f);
+            arco.lineTo (x + 3.8f, y - 3.0f);
+        }
+
+        g.setColour (cerrado ? color::acento : encima ? color::texto : color::tenue.withAlpha (0.7f));
+        g.strokePath (arco, juce::PathStrokeType (1.8f));
+        g.fillRoundedRectangle (x - 6.0f, y - 3.5f, 12.0f, 9.0f, 2.0f);
+    }
+};
+
 // Botón que además avisa del clic derecho.
 struct BotonConMenu final : juce::TextButton
 {
@@ -614,6 +643,11 @@ public:
             fila.nombre.alClicDerecho = [this, i] { menuDePista (i); };
             addAndMakeVisible (fila.nombre);
 
+            fila.candado.setComponentID ("candado" + juce::String (i + 1));
+            fila.candado.setTooltip (txt ("Candado: Nuevo ritmo y el género no tocan esta pista"));
+            fila.candado.onClick = [this, i] { ocho.cerrarPista (i, filas[(size_t) i].candado.getToggleState()); };
+            addAndMakeVisible (fila.candado);
+
             fila.mute.setButtonText ("M");
             fila.mute.setClickingTogglesState (true);
             fila.mute.setColour (juce::TextButton::buttonOnColourId, Colour { 0xffff5c5c });
@@ -738,7 +772,8 @@ public:
         {
             auto& fila = filas[(size_t) i];
             const int y = rejillaY + i * filaAlto;
-            fila.nombre.setBounds (22, y + 12, 112, 29);
+            fila.nombre.setBounds (22, y + 12, 92, 29);
+            fila.candado.setBounds (114, y + 14, 24, 25);
             fila.mute.setBounds (138, y + 14, 28, 25);
             fila.swing.setBounds (1004, y + 5, 43, 43);
             fila.dinamica.setBounds (1066, y + 13, 118, 27);
@@ -751,6 +786,7 @@ private:
     struct Fila
     {
         NombreDePista nombre;
+        BotonCandado candado;
         juce::TextButton mute;
         juce::Slider swing;
         juce::ComboBox dinamica;
@@ -885,8 +921,13 @@ private:
         deshacer.setAlpha (ocho.hayDeshacer() ? 1.0f : 0.4f);
 
         for (int i = 0; i < numPistas; ++i)
-            if (! filas[(size_t) i].nombre.isBeingEdited())
-                filas[(size_t) i].nombre.setText (ocho.nombreDePista (i), juce::dontSendNotification);
+        {
+            auto& fila = filas[(size_t) i];
+            fila.candado.setToggleState (ocho.pistaCerrada (i), juce::dontSendNotification);
+
+            if (! fila.nombre.isBeingEdited())
+                fila.nombre.setText (ocho.nombreDePista (i), juce::dontSendNotification);
+        }
 
         repaint();
     }

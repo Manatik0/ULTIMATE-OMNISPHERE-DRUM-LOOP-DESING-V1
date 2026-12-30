@@ -61,6 +61,9 @@ public:
     motor::Tipo tipoDePista (int pista) const                   { return (motor::Tipo) tipos[(size_t) pista].load(); }
     int notaDePista (int pista) const                           { return notas[(size_t) pista].load(); }
     void cambiarNota (int pista, int nota);
+    // Con candado, ni Nuevo ritmo ni un género le cambian golpes, swing o dinámica.
+    bool pistaCerrada (int pista) const                         { return cerradas[(size_t) pista]; }
+    void cerrarPista (int pista, bool cerrada);
 
     juce::StringArray nombresDeGeneros() const;
     juce::String cargarGenero (int indice);     // regresa el mensaje para el usuario
@@ -114,6 +117,9 @@ private:
     void ponerFoto (const Foto& foto, int patron);
     void guardarEnHistorial (const Foto& foto);
     Foto armarGenero (int indice, bool conAjustes, juce::StringArray& sinPista);
+    Foto variar (const Foto& base, juce::Random& azar) const;
+    void respetarCandados (Foto& nueva, const Foto& anterior) const;
+    int cuantasCerradas() const;
     void ponerParametro (const juce::String& idParametro, float valorReal);
 
     void leerAjustes();
@@ -128,6 +134,7 @@ private:
     std::array<Valor, motor::numPistas> pSwing {}, pDinamica {}, pMute {};
 
     std::array<std::atomic<int>, motor::numPistas> tipos {}, notas {};
+    std::array<std::atomic<bool>, motor::numPistas> cerradas {};
     std::array<juce::String, motor::numPistas> nombres;
     juce::CriticalSection candadoNombres;       // el hilo de audio no lo toca
     juce::var generos;

@@ -27,6 +27,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - El hi-hat varía de fuerza solo, sin clips de automatización.
 - Botón para borrar toda la cuadrícula de una vez.
 - Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar.
+- Candado por pista: con él cerrado, ni "Nuevo ritmo" ni un género le cambian golpes, swing o dinámica, y el patrón conserva sus compases. Vale para todas las letras y se guarda con el proyecto. "Borrar todo", la biblioteca y la edición a mano no lo toman en cuenta.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos

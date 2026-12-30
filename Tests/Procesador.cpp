@@ -451,6 +451,128 @@ void probarDeshacerAjustes (const juce::File& carpeta)
     lugar.deleteRecursively();
 }
 
+juce::Component* buscarPorID (juce::Component& c, const juce::String& cual)
+{
+    if (c.getComponentID() == cual)
+        return &c;
+
+    for (auto* hijo : c.getChildren())
+        if (auto* encontrado = buscarPorID (*hijo, cual))
+            return encontrado;
+
+    return nullptr;
+}
+
+// Con candado, Nuevo ritmo y los generos no tocan golpes, swing ni dinamica de la pista.
+void probarCandado (const juce::File& archivo)
+{
+    juce::Random azar (11);
+    const auto pista = [] (OchoProcessor& o, int i)
+    {
+        std::vector<std::uint32_t> v;
+        for (auto& s : o.patrones[0].pasos[(size_t) i])
+            v.push_back (s);
+        return v;
+    };
+    const auto perilla = [] (OchoProcessor& o, const char* que, int i) { return o.parametros.getRawParameterValue (OchoProcessor::id (que, i))->load(); };
+    const auto juntos = [] (OchoProcessor& o)
+    {
+        for (int s = 0; s < 64; ++s)
+            if (o.patrones[0].leer (3, s).prendido && o.patrones[0].leer (4, s).prendido)
+                return true;
+        return false;
+    };
+
+    for (const int cerrada : { 0, 1, 3, 4, 6 })
+        for (const int largo : { 16, 32, 64 })
+        {
+            OchoProcessor ocho;
+            ocho.patrones[0].numPasos = largo;
+            // Golpes que ningun genero trae, con probabilidad.
+            for (int s = 1; s < 64; s += 5)
+                ocho.patrones[0].escribir (cerrada, s, { true, 41, 73, motor::Redoble::doble });
+            poner (ocho, OchoProcessor::id ("swing", cerrada).toRawUTF8(), 17.0f);
+            poner (ocho, OchoProcessor::id ("dinamica", cerrada).toRawUTF8(), 2.0f);
+            ocho.cerrarPista (cerrada, true);
+            const auto suya = pista (ocho, cerrada);
+            const auto sigue = [&] (const juce::String& que)
+            {
+                revisar (pista (ocho, cerrada) == suya, que + " cambio la pista cerrada " + juce::String (cerrada + 1));
+                revisar (std::abs (perilla (ocho, "swing", cerrada) - 17.0f) < 0.01f && std::abs (perilla (ocho, "dinamica", cerrada) - 2.0f) < 0.01f,
+                         que + " movio las perillas de la pista cerrada");
+                revisar (ocho.patrones[0].numPasos == largo, que + " cambio los compases con candado");
+                // Sin candado en un hat, algunos generos ya los traen juntos de fabrica.
+                revisar ((cerrada != 3 && cerrada != 4) || ! juntos (ocho), que + " junto hat abierto y cerrado");
+            };
+
+            for (int g = 0; g < ocho.nombresDeGeneros().size(); ++g)
+            {
+                ocho.cargarGenero (g);
+                sigue ("El genero");
+                ocho.nuevoRitmo (azar);
+                sigue ("Nuevo ritmo");
+            }
+
+            ocho.elegirCualquierGenero();
+            const auto antes = pista (ocho, cerrada == 0 ? 1 : 0);
+            bool cambiaOtra = false;
+            for (int vez = 0; vez < 10; ++vez)
+            {
+                ocho.nuevoRitmo (azar);
+                sigue ("Cualquiera");
+                cambiaOtra = cambiaOtra || pista (ocho, cerrada == 0 ? 1 : 0) != antes;
+            }
+            revisar (cambiaOtra, "las pistas abiertas no cambian");
+
+            ocho.limpiarPatron();
+            revisar (pista (ocho, cerrada) != suya, "Borrar todo respeta el candado y no debe");
+            ocho.deshacer();
+            sigue ("Deshacer");
+        }
+
+    // Una sola pista abierta: cada clic debe cambiar algo.
+    {
+        OchoProcessor ocho;
+        ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Trap"));
+        for (int i = 0; i < 8; ++i)
+            ocho.cerrarPista (i, i != 1);
+        for (int vez = 0; vez < 30; ++vez)
+        {
+            const auto antes = pista (ocho, 1);
+            ocho.nuevoRitmo (azar);
+            revisar (pista (ocho, 1) != antes, "un clic no cambio nada");
+        }
+
+        // Todas cerradas: no pasa nada y lo dice.
+        ocho.cerrarPista (1, true);
+        juce::MemoryBlock antes, despues;
+        ocho.getStateInformation (antes);
+        revisar (ocho.nuevoRitmo (azar).contains ("candado"), "no avisa que todas estan cerradas");
+        revisar (ocho.cargarGenero (0).contains ("candado"), "el genero no avisa que todas estan cerradas");
+        ocho.getStateInformation (despues);
+        revisar (antes == despues, "con todas cerradas cambio algo");
+    }
+
+    // El boton, y que se guarde con el proyecto.
+    OchoProcessor ocho;
+    ocho.cargarGenero (0);
+    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+    auto* boton = dynamic_cast<juce::Button*> (buscarPorID (*ventana, "candado4"));
+    revisar (boton != nullptr, "no aparece el candado");
+    if (boton == nullptr)
+        return;
+    boton->setToggleState (true, juce::sendNotificationSync);
+    revisar (ocho.pistaCerrada (3) && ! ocho.pistaCerrada (2), "el boton no cierra su pista");
+    foto (ocho, archivo);
+
+    juce::MemoryBlock estado;
+    ocho.getStateInformation (estado);
+    OchoProcessor copia;
+    copia.cerrarPista (0, true);
+    copia.setStateInformation (estado.getData(), (int) estado.getSize());
+    revisar (copia.pistaCerrada (3) && ! copia.pistaCerrada (0), "el candado no se guarda");
+}
+
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -646,6 +768,9 @@ int main (int argc, char* argv[])
             revisar (ocho.parametros.getRawParameterValue (OchoProcessor::id ("swing", i))->load() < 0.01f, "queda swing del genero anterior");
         foto (ocho, carpeta.getChildFile ("nuevo.png"));
     }
+
+    std::cout << "Candado por pista" << std::endl;
+    probarCandado (carpeta.getChildFile ("candado.png"));
 
     std::cout << "Clics en la cuadricula" << std::endl;
     probarClics (carpeta.getChildFile ("panel.png"));
