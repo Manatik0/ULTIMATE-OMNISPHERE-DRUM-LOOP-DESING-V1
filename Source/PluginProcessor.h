@@ -90,7 +90,7 @@ public:
     // Con una lista recién hecha no se manda nada: la que Omnisphere sigue trayendo
     // podría ponerle a otra pista un sonido equivocado.
     bool faltaAbrirLista() const                                { return porAbrir; }
-    void yaAbrioLista()                                         { porAbrir = false; avisarCambio(); }
+    void yaAbrioLista();
     juce::String libreriaElegida() const;                       // vacío = todas las de la lista
     void elegirLibreria (const juce::String& libreria);
     sonidos::Tipos tiposDePistas() const;
@@ -99,6 +99,15 @@ public:
     juce::String cambiarSonido (int pista, int saltos);         // el siguiente o el anterior
     juce::String escogerSonido (int pista, int indice);
     juce::String nuevosSonidos (juce::Random& azar);
+
+    // Canal del Mixer. Cada pista sale por una de las 8 salidas de Omnisphere, y FL pone
+    // las salidas en canales seguidos, a partir del de Omnisphere (Auto map outputs).
+    bool puedeCambiarSalidas() const                            { return ! porAbrir && listaDeSonidos()->conSalidas; }
+    int salidaDePista (int pista) const                         { return salidas[(size_t) pista]; }     // 0 = OUT A
+    juce::String mandarAlMixer (int pista, int salida);         // regresa el mensaje para el usuario
+    juce::String repartirEnElMixer();                           // cada pista por la suya
+    int canalDelMixer (int salida) const                        { return canalDeOmnisphere + salida; }
+    void ponerCanalDeOmnisphere (int canal);                    // solo cambia los números que se ven
 
     // Pads del controlador: cada uno toca su pista, también con FL en Stop. Con Grabar
     // prendido, lo que se toca cae en el paso más cercano de la cuadrícula y las vueltas
@@ -195,6 +204,9 @@ private:
     std::array<std::atomic<int>, motor::numPistas> ordenes {};      // lugar en la lista; -1 = ninguna
     std::array<std::atomic<bool>, motor::numPistas> pedirPrueba {}; // que se oiga al cambiarlo
     std::atomic<bool> porAbrir { false };
+    std::array<std::atomic<int>, motor::numPistas> salidas {};
+    std::atomic<bool> pedirSalidas { false };                       // que se las diga todas a Omnisphere
+    std::atomic<int> canalDeOmnisphere { 1 };
     std::array<std::atomic<int>, motor::numPistas> pads {};
     std::array<std::atomic<bool>, motor::numPistas> pedirGolpe {};  // que se oiga el pad recién asignado
     std::atomic<bool> grabando { false };

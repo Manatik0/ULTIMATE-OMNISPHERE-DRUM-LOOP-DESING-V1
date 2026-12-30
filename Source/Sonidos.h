@@ -34,15 +34,19 @@ juce::StringArray libreriasDe (const Catalogo& catalogo);
 const juce::StringArray& gruposDeOtro();    // voces, teclas, pads... para el menú de las pistas de Otro
 
 // Qué sonido pone cada orden. Las órdenes son las notas de los canales 9 a 16, donde
-// ninguna parte de Omnisphere escucha.
+// ninguna parte de Omnisphere escucha. Trae también un control por parte que escoge por
+// cuál de las 8 salidas de Omnisphere sale (OUT A a H).
 struct Lista
 {
     static constexpr int primerCanal = 9, lugares = 8 * 128;
+    static constexpr int canalDeSalidas = 16, primerControl = 102, numSalidas = 8;
+    static constexpr int valorDeSalida (int salida)     { return 16 * salida + 8; }     // a media ranura: aguanta redondeos
 
     juce::StringArray librerias;
     Tipos tipos {};
     std::array<std::vector<Sonido>, motor::numPistas> pistas;
     int inicio = 0;                     // lugar de la primera orden
+    bool conSalidas = false;            // las listas de antes no traen los controles
 
     int cuantos() const;
     int lugar (int pista, int indice) const;

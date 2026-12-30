@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <set>
@@ -958,6 +959,21 @@ void armarOmnisphere (const juce::File& carpeta)
     fabrica.getChildFile ("Rota.db").replaceWithText ("<FileSystem><DIR name=\"Drums + Perc\"><DIR name=\"Kicks\"><FILE name=\"a.prt_omn\"");
 }
 
+// Lo que hace Omnisphere con un control que trae tabla: toma el valor de abajo mas
+// cercano y saca la salida de sus 50 posiciones. Medido con el Omnisphere de verdad.
+int salidaQueEscoge (const juce::XmlElement& e, int control)
+{
+    int salida = -1;
+    for (int n = 0; n < 8 && e.getIntAttribute ("CapCC" + juce::String (n), 999) <= control; ++n)
+    {
+        const auto bits = (std::uint32_t) e.getStringAttribute ("CapV" + juce::String (n)).getHexValue32();
+        float valor;
+        std::memcpy (&valor, &bits, sizeof (valor));
+        salida = (int) std::floor (valor * 50.0f);
+    }
+    return salida;
+}
+
 // Que dice el archivo .midiLrn: orden (canal * 128 + nota) -> parte y sonido.
 struct Renglon { int parte; juce::String libreria, nombre; };
 
@@ -971,10 +987,20 @@ std::map<int, Renglon> leerLista (const juce::File& archivo)
     if (xml == nullptr)
         return lista;
 
-    int fijas = 0;
+    int fijas = 0, salidas = 0;
 
     for (const auto* e : xml->getChildIterator())
     {
+        if (e->getStringAttribute ("PID").startsWith ("out"))
+        {
+            revisar (e->getStringAttribute ("PID") == "out" + juce::String (salidas) && e->getIntAttribute ("ID") == 102 + salidas
+                     && e->getIntAttribute ("Ch") == 15 && e->getIntAttribute ("Kind") == 176, "control de salida mal escrito");
+            for (int s = 0; s < 8; ++s)
+                revisar (salidaQueEscoge (*e, sonidos::Lista::valorDeSalida (s)) == s, "la tabla de salidas no da la " + juce::String (s));
+            ++salidas;
+            continue;
+        }
+
         if (! e->hasAttribute ("Patch"))
         {
             ++fijas;
@@ -987,7 +1013,7 @@ std::map<int, Renglon> leerLista (const juce::File& archivo)
         lista[canal * 128 + nota] = { e->getIntAttribute ("PN"), e->getStringAttribute ("Lib"), e->getStringAttribute ("Patch") };
     }
 
-    revisar (fijas == 24, "faltan las asignaciones de fabrica");
+    revisar (fijas == 24 && salidas == 8, "faltan asignaciones fijas");
     return lista;
 }
 
@@ -1041,10 +1067,12 @@ void probarSonidos (const juce::File& carpeta)
     cabezal.tocando = false;
     ocho.setPlayHead (&cabezal);
     std::map<int, Renglon> obedece;     // parte -> sonido
+    std::map<int, int> salidas;         // parte -> salida
     std::vector<Evento> salen;
     const auto correr = [&] (OchoProcessor& o, int bloques, int tamano)
     {
         obedece.clear();
+        salidas.clear();
         salen.clear();
         o.setPlayHead (&cabezal);
         std::map<int, int> sonando;     // las ordenes pueden ir varias juntas por un canal
@@ -1058,6 +1086,12 @@ void probarSonidos (const juce::File& carpeta)
             for (const auto meta : midi)
             {
                 const auto m = meta.getMessage();
+                if (m.isController())
+                {
+                    revisar (m.getChannel() == 16 && m.getControllerNumber() >= 102 && m.getControllerNumber() < 110 && b == 0, "un control que no toca");
+                    revisar (salidas.insert ({ m.getControllerNumber() - 102, m.getControllerValue() / 16 }).second, "manda dos veces la salida");
+                    continue;
+                }
                 salen.push_back ({ (juce::int64) b * tamano + meta.samplePosition, m.getChannel(), m.getNoteNumber(), m.getVelocity(), m.isNoteOn() });
                 auto& suena = sonando[m.getChannel() * 128 + (m.getChannel() >= 9 ? m.getNoteNumber() : 0)];
                 suena += m.isNoteOn() ? 1 : -1;
@@ -1088,9 +1122,75 @@ void probarSonidos (const juce::File& carpeta)
     // Mientras no diga que ya abrio la lista en Omnisphere, no se manda nada.
     revisar (ocho.faltaAbrirLista(), "no sabe que falta abrir la lista");
     revisar (ocho.cambiarSonido (3, 1).contains ("Primero abre") && ocho.nuevosSonidos (azar).contains ("Primero abre"), "no avisa que falta abrir la lista");
+    revisar (! ocho.puedeCambiarSalidas() && ocho.mandarAlMixer (3, 5).contains ("Primero abre") && ocho.repartirEnElMixer().contains ("Primero abre")
+             && ocho.salidaDePista (3) == 3, "cambia el canal del Mixer sin la lista abierta");
     correr (ocho, 100, 512);
-    revisar (salen.empty() && ocho.sonidoDePista (3).nombre.isEmpty() && ! ocho.hayDeshacer(), "manda ordenes sin la lista abierta");
+    revisar (salen.empty() && salidas.empty() && ocho.sonidoDePista (3).nombre.isEmpty() && ! ocho.hayDeshacer(), "manda ordenes sin la lista abierta");
     ocho.yaAbrioLista();
+
+    // El canal del Mixer: al abrir la lista, cada pista por su salida; y luego la que escoja.
+    {
+        using Salidas = std::map<int, int>;
+        const Salidas propias { { 0, 0 }, { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 }, { 6, 6 }, { 7, 7 } };
+        correr (ocho, 4, 512);
+        revisar (salidas == propias && salen.empty(), "al abrir la lista no reparte las pistas");
+        correr (ocho, 4, 512);
+        revisar (salidas.empty(), "repite las salidas sin que se lo pidan");
+
+        for (const bool tocando : { false, true })
+            for (const int tamano : { 1, 37, 512, 2048 })
+            {
+                cabezal = {};
+                cabezal.tocando = tocando;
+                const auto mensaje = ocho.mandarAlMixer (4, 3);
+                correr (ocho, 4, tamano);
+                revisar (ocho.salidaDePista (4) == 3 && salidas == Salidas { { 0, 0 }, { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 3 }, { 5, 5 }, { 6, 6 }, { 7, 7 } }, "no cambia la salida");
+                revisar (mensaje == "Open Hat sale por el canal 4 del Mixer, junto con Closed Hat.", mensaje);
+                revisar (ocho.mandarAlMixer (4, 4) == "Open Hat sale por el canal 5 del Mixer.", "dice que comparte canal y no");
+                correr (ocho, 4, tamano);
+                revisar (salidas == propias, "no regresa a su salida");
+            }
+        cabezal = {};
+        cabezal.tocando = false;
+        correr (ocho, 4, 512);
+
+        // Se guarda con el proyecto, y abrirlo no le mueve nada a Omnisphere.
+        ocho.mandarAlMixer (7, 0);
+        ocho.mandarAlMixer (6, 3);
+        ocho.ponerCanalDeOmnisphere (20);
+        juce::MemoryBlock estado;
+        ocho.getStateInformation (estado);
+        OchoProcessor copia;
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (copia.salidaDePista (7) == 0 && copia.salidaDePista (6) == 3 && copia.salidaDePista (5) == 5 && copia.canalDelMixer (3) == 23
+                 && copia.puedeCambiarSalidas(), "el canal del Mixer no se guarda");
+        copia.prepareToPlay (hz, 512);
+        copia.setRateAndBufferSizeDetails (hz, 512);
+        correr (copia, 4, 512);
+        revisar (salidas.empty() && salen.empty(), "abrir el proyecto mueve las salidas");
+        copia.setPlayHead (nullptr);
+
+        // Los proyectos de antes: su lista no trae los controles y hay que hacerla otra vez.
+        if (auto xml = juce::AudioProcessor::getXmlFromBinary (estado.getData(), (int) estado.getSize()))
+        {
+            xml->removeAttribute ("canalDeOmnisphere");
+            for (auto* hijo : xml->getChildIterator())
+                hijo->removeAttribute (hijo->hasTagName ("Lista") ? "salidas" : "salida");
+            juce::AudioProcessor::copyXmlToBinary (*xml, estado);
+            copia.carpetaDeOmnisphere = omnisphere;
+            copia.setStateInformation (estado.getData(), (int) estado.getSize());
+            revisar (copia.salidaDePista (7) == 7 && copia.canalDelMixer (0) == 1 && ! copia.puedeCambiarSalidas() && ! copia.faltaAbrirLista() && copia.tieneSonidos (0),
+                     "un proyecto de antes abre mal");
+            revisar (! copia.listaDeSonidos()->texto().contains ("out0"), "inventa que la lista de antes trae salidas");
+            const auto deAntes = copia.listaDeSonidos()->inicio;
+            revisar (copia.hacerLista ({ "Dos", "Uno" }).isEmpty() && copia.faltaAbrirLista() && copia.listaDeSonidos()->inicio == deAntes, "no pide abrir la lista con salidas");
+        }
+
+        ocho.ponerCanalDeOmnisphere (1);
+        revisar (ocho.repartirEnElMixer() == "Cada pista sale por su propio canal del Mixer, del 1 al 8.", "mensaje al repartir");
+        correr (ocho, 4, 512);
+        revisar (salidas == propias, "no reparte las pistas");
+    }
 
     // Las flechas, en Stop: una orden y luego el sonido, con cualquier tamano de bloque.
     for (const int tamano : { 1, 37, 512, 2048 })
@@ -1457,7 +1557,11 @@ void probarSonidos (const juce::File& carpeta)
         if (despues == nullptr || antes == nullptr || nuevos == nullptr)
             return;
 
-        // Sin lista, la flecha ensena como hacerla.
+        // Sin lista, el canal del Mixer y la flecha ensenan como hacerla.
+        revisar (boton ("mixer8") != nullptr && boton ("mixer8")->getButtonText() == "8" && boton ("mixer8")->getAlpha() < 1.0f, "falta el canal del Mixer");
+        boton ("mixer8")->onClick();
+        revisar (buscarBoton (*ventana, "Hacer la lista") != nullptr && buscarBoton (*ventana, "Hacer la lista")->getParentComponent()->isVisible(), "el Mixer sin lista no abre el panel");
+        buscarBoton (*buscarBoton (*ventana, "Hacer la lista")->getParentComponent(), "Cerrar")->onClick();
         despues->onClick();
         auto* hacer = buscarBoton (*ventana, "Hacer la lista");
         revisar (hacer != nullptr && hacer->isShowing() == ventana->isShowing() && hacer->getParentComponent()->isVisible() && ! hacer->isEnabled(), "no abre el panel de librerias");
@@ -1513,6 +1617,14 @@ void probarSonidos (const juce::File& carpeta)
         revisar (! enLosPasos(), "los pasos salen aunque ya la abrio");
         despues->onClick();
         const auto uno = o.sonidoDePista (0).nombre;
+        const auto numeroDe = [&boton] (int pista) { return boton ("mixer" + juce::String (pista + 1)); };
+        o.mandarAlMixer (4, 3);
+        o.ponerCanalDeOmnisphere (20);
+        juce::Thread::sleep (100);
+        juce::Timer::callPendingTimersSynchronously();
+        revisar (numeroDe (0)->getButtonText() == "20" && numeroDe (4)->getButtonText() == "23" && juce::exactlyEqual (numeroDe (4)->getAlpha(), 1.0f), "la ventana dice otro canal del Mixer");
+        o.ponerCanalDeOmnisphere (1);
+        o.repartirEnElMixer();
         despues->onClick();
         antes->onClick();
         revisar (uno.isNotEmpty() && o.sonidoDePista (0).nombre == uno, "las flechas de la ventana");

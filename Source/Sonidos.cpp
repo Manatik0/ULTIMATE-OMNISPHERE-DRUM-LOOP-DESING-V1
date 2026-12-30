@@ -1,6 +1,8 @@
 #include "Sonidos.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 
 using motor::Tipo;
@@ -20,6 +22,14 @@ juce::String sinEntidades (std::string_view t)
 juce::String conEntidades (const juce::String& t)
 {
     return t.replace ("&", "&#38;").replace ("<", "&#60;").replace (">", "&#62;").replace ("\"", "&#34;").replace ("'", "&#39;");
+}
+
+// Así guarda Omnisphere los valores de una tabla: los bits del float, en hexadecimal.
+juce::String bitsDe (float valor)
+{
+    std::uint32_t bits = 0;
+    std::memcpy (&bits, &valor, sizeof (bits));
+    return juce::String::toHexString ((int) bits);
 }
 
 // Los que más golpean y duran menos, primero.
@@ -330,6 +340,19 @@ juce::String Lista::texto() const
         fija (7, i, 176, "pLevel", i);
     }
 
+    // La tabla dice qué salida es cada valor. Sin ella, la parte N no baja de la salida N.
+    if (conSalidas)
+        for (int i = 0; i < motor::numPistas; ++i)
+        {
+            juce::String tabla;
+            for (int s = 0; s < numSalidas; ++s)
+                tabla << "  CapCC" << s << "=\"" << 16 * s << "\"  CapV" << s << "=\"" << bitsDe ((float) ((s + 0.5) / 50.0)) << "\"";
+
+            t.add ("<ML ID=\"" + juce::String (primerControl + i) + "\"  Ch=\"" + juce::String (canalDeSalidas - 1)
+                   + "\"  Kind=\"176\"  PID=\"out" + juce::String (i) + "\"" + tabla + " >");
+            t.add ("</ML>");
+        }
+
     for (int i = 0; i < motor::numPistas; ++i)
         for (size_t n = 0; n < pistas[(size_t) i].size(); ++n)
         {
@@ -350,6 +373,7 @@ juce::ValueTree Lista::guardar() const
     juce::ValueTree raiz ("Lista");
     raiz.setProperty ("librerias", librerias.joinIntoString ("|"), nullptr);
     raiz.setProperty ("inicio", inicio, nullptr);
+    raiz.setProperty ("salidas", conSalidas, nullptr);
 
     for (size_t i = 0; i < pistas.size(); ++i)
     {
@@ -372,6 +396,7 @@ Lista Lista::abrir (const juce::ValueTree& guardada)
     lista.librerias = juce::StringArray::fromTokens (guardada["librerias"].toString(), "|", {});
     lista.librerias.removeEmptyStrings();
     lista.inicio = juce::jlimit (0, lugares - 1, (int) guardada["inicio"]);
+    lista.conSalidas = (bool) guardada["salidas"];
 
     for (int i = 0; i < juce::jmin (motor::numPistas, guardada.getNumChildren()); ++i)
     {
@@ -402,6 +427,7 @@ Lista armarLista (const Catalogo& catalogo, const juce::StringArray& librerias, 
     Lista nueva;
     nueva.librerias = librerias;
     nueva.tipos = tipos;
+    nueva.conSalidas = true;
 
     // Entre menos librerías, más de cada una. Hasta la mitad de los lugares, la lista que
     // siga no se encima con esta y FL casi no se detiene al abrir el proyecto.

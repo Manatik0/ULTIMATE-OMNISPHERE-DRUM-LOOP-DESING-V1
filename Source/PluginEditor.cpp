@@ -477,7 +477,7 @@ public:
                          : txt ("Otro trae voces, teclas, pads, texturas y más. Entre menos librerías, más sonidos de cada una."),
                color::tenue, 14.0f, false, 20);
 
-        y = getHeight() - 202;
+        y = getHeight() - 223;
         linea (cuenta, color::texto, 14.0f, true, 26);
         linea (lista ? txt ("Lista hecha. Ahora, en Omnisphere:") : txt ("Después, en Omnisphere (una vez por proyecto):"),
                lista ? color::acento : color::tenue, 14.0f, lista, 24);
@@ -485,6 +485,7 @@ public:
         linea (txt ("1.  Clic derecho en una parte vacía de su ventana."), tono, 14.0f, false, 21);
         linea ("2.  MIDI Learn and Automation  >  Load Template.", tono, 14.0f, false, 21);
         linea ("3.  Abre \"Ultimate Omni Drum Design\".", tono, 14.0f, false, 21);
+        linea (txt ("4.  Engrane de su ventana  >  Processing  >  Auto map outputs: cada pista tendrá su canal del Mixer."), tono, 14.0f, false, 21);
         y += 3;
         linea (txt ("Abrirla reemplaza las asignaciones MIDI de ese Omnisphere."), color::tenue, 12.0f, false, 17);
         linea (txt ("El plugin no conoce los sonidos que ya traes: ciérrales el candado a los que quieras conservar."), color::tenue, 12.0f, false, 17);
@@ -493,14 +494,14 @@ public:
     void resized() override
     {
         for (int i = 0; i < librerias.size(); ++i)
-            librerias[i]->setBounds (20 + i % columnas * (botonAncho + 8), primeraFila + i / columnas * 34, botonAncho, 28);
+            librerias[i]->setBounds (20 + i % columnas * (botonAncho + 8), primeraFila + i / columnas * filaDeLibrerias, botonAncho, 27);
 
         cerrar.setBounds (getWidth() - 20 - 130 - 8 - 84, getHeight() - 42, 84, 28);
         hacer.setBounds (getWidth() - 20 - 130, getHeight() - 42, 130, 28);
     }
 
 private:
-    static constexpr int columnas = 3, botonAncho = 220, primeraFila = 86;
+    static constexpr int columnas = 3, botonAncho = 220, primeraFila = 86, filaDeLibrerias = 32;
 
     void llenar (const juce::StringArray& prendidas)
     {
@@ -537,7 +538,7 @@ private:
         }
 
         const int filas = (librerias.size() + columnas - 1) / columnas;
-        setSize (columnas * (botonAncho + 8) + 32, primeraFila + filas * 34 + 218);
+        setSize (columnas * (botonAncho + 8) + 32, primeraFila + filas * filaDeLibrerias + 235);
         contar();
     }
 
@@ -986,6 +987,11 @@ public:
             fila.dinamica.setTooltip (txt ("Cómo varía la fuerza sola"));
             fila.enlaceDinamica = std::make_unique<Estado::ComboBoxAttachment> (ocho.parametros, OchoProcessor::id ("dinamica", i), fila.dinamica);
             addAndMakeVisible (fila.dinamica);
+
+            fila.mixer.setComponentID ("mixer" + juce::String (i + 1));
+            fila.mixer.setTooltip ("Canal del Mixer por el que sale la pista");
+            fila.mixer.onClick = [this, i] { menuDelMixer (i); };
+            addAndMakeVisible (fila.mixer);
         }
 
         cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); };
@@ -1001,7 +1007,10 @@ public:
         addChildComponent (panel);
         addChildComponent (guardarPatron);
         addChildComponent (panelDeLibrerias);
-        panelDeLibrerias.alTerminar = [this] { decir (txt ("Listo. Prueba sonidos con las flechas de cada pista o con Nuevos sonidos.")); };
+        panelDeLibrerias.alTerminar = [this]
+        {
+            decir (txt ("Listo. Prueba sonidos con las flechas o con Nuevos sonidos. El número de la derecha es el canal del Mixer de cada pista."));
+        };
         panelDeLibrerias.alPicarOtro = [this] (juce::Component& boton) { menuDeOtro (boton); };
         guardarPatron.alGuardar = [this] (const juce::String& nombre) { decir (ocho.guardarEnBiblioteca (nombre)); };
 
@@ -1049,8 +1058,9 @@ public:
         titulo (g, txt ("GÉNERO"), 656, 116);
         titulo (g, "HUMANO", 1000, 70);
         titulo (g, "MODO", 1112, 184);
-        g.drawText ("SWING", 1108, 82, 60, 18, juce::Justification::centred);
-        g.drawText (txt ("DINÁMICA"), 1178, 82, 118, 18, juce::Justification::centred);
+        g.drawText ("SWING", 1099, 82, 60, 18, juce::Justification::centred);
+        g.drawText (txt ("DINÁMICA"), 1158, 82, 94, 18, juce::Justification::centred);
+        g.drawText ("MIXER", 1254, 82, 48, 18, juce::Justification::centred);
 
         const int visibles = cuadricula.pasosVisibles();
         const float w = (float) rejillaAncho / (float) visibles;
@@ -1115,8 +1125,9 @@ public:
             fila.despues.setBounds (202, y + 14, 19, 25);
             fila.candado.setBounds (225, y + 14, 24, 25);
             fila.mute.setBounds (250, y + 14, 28, 25);
-            fila.swing.setBounds (1116, y + 5, 43, 43);
-            fila.dinamica.setBounds (1178, y + 13, 118, 27);
+            fila.swing.setBounds (1108, y + 5, 43, 43);
+            fila.dinamica.setBounds (1158, y + 13, 94, 27);
+            fila.mixer.setBounds (1260, y + 13, 36, 27);
         }
 
         cuadricula.setBounds (rejillaX, rejillaY, rejillaAncho, numPistas * filaAlto);
@@ -1133,6 +1144,7 @@ private:
         juce::TextButton mute;
         juce::Slider swing;
         juce::ComboBox dinamica;
+        juce::TextButton mixer;
         std::unique_ptr<Estado::ButtonAttachment> enlaceMute;
         std::unique_ptr<Estado::SliderAttachment> enlaceSwing;
         std::unique_ptr<Estado::ComboBoxAttachment> enlaceDinamica;
@@ -1345,6 +1357,7 @@ private:
         grabar.setToggleState (ocho.estaGrabando(), juce::dontSendNotification);
         deshacer.setEnabled (ocho.hayDeshacer());
         deshacer.setAlpha (ocho.hayDeshacer() ? 1.0f : 0.4f);
+        const bool conMixer = ocho.puedeCambiarSalidas();
 
         for (int i = 0; i < numPistas; ++i)
         {
@@ -1359,6 +1372,8 @@ private:
             fila.sonido.setTooltip (sonido.nombre.isNotEmpty() ? sonido.corto() + " (" + sonido.libreria + ")" : juce::String());
             fila.antes.setAlpha (tiene ? 1.0f : 0.45f);
             fila.despues.setAlpha (tiene ? 1.0f : 0.45f);
+            fila.mixer.setButtonText (juce::String (ocho.canalDelMixer (ocho.salidaDePista (i))));
+            fila.mixer.setAlpha (conMixer ? 1.0f : 0.45f);
 
             if (! fila.nombre.isBeingEdited())
                 fila.nombre.setText (ocho.nombreDePista (i), juce::dontSendNotification);
@@ -1615,6 +1630,52 @@ private:
     {
         if (! faltanSonidos (pista))
             decir (ocho.cambiarSonido (pista, saltos));
+    }
+
+    // Los canales a los que puede ir, con las pistas que ya salen por cada uno.
+    void menuDelMixer (int pista)
+    {
+        if (! ocho.puedeCambiarSalidas())
+        {
+            const auto lista = ocho.listaDeSonidos();
+            abrirLibrerias (lista->cuantos() == 0 ? txt ("Para escoger el canal del Mixer, primero haz tu lista y ábrela en Omnisphere.")
+                            : lista->conSalidas   ? juce::String()
+                                                  : txt ("Tu lista es de antes de los canales del Mixer. Hazla otra vez y ábrela en Omnisphere."));
+            return;
+        }
+
+        juce::PopupMenu menu, desde;
+        menu.addSectionHeader ("Canal del Mixer para " + ocho.nombreDePista (pista));
+
+        for (int s = 0; s < sonidos::Lista::numSalidas; ++s)
+        {
+            juce::StringArray quienes;
+
+            for (int i = 0; i < numPistas; ++i)
+                if (ocho.salidaDePista (i) == s)
+                    quienes.add (ocho.nombreDePista (i));
+
+            menu.addItem (s + 1, juce::String (ocho.canalDelMixer (s)) + (quienes.isEmpty() ? juce::String() : "   " + quienes.joinIntoString (", ")),
+                          true, s == ocho.salidaDePista (pista));
+        }
+
+        for (int canal = 1; canal <= 100; ++canal)
+        {
+            desde.addItem (200 + canal, juce::String (canal), true, canal == ocho.canalDelMixer (0));
+
+            if (canal % 20 == 0 && canal < 100)
+                desde.addColumnBreak();
+        }
+
+        menu.addSeparator();
+        menu.addItem (100, "Cada pista en su propio canal");
+        menu.addSubMenu (txt ("Omnisphere está en el canal"), desde);
+        mostrar (menu, filas[(size_t) pista].mixer, [this, pista] (int opcion)
+        {
+            if (opcion > 200)       ocho.ponerCanalDeOmnisphere (opcion - 200);
+            else if (opcion == 100) decir (ocho.repartirEnElMixer());
+            else                    decir (ocho.mandarAlMixer (pista, opcion - 1));
+        });
     }
 
     void menuDeSonidos (int pista)

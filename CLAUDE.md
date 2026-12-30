@@ -32,6 +32,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo, Efecto y Otro.
 - Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
 - Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps.
+- Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -60,8 +61,7 @@ Clic: prende o apaga. Arrastrar: pinta. Clic derecho: fuerza, probabilidad y red
 1. El plugin va en el Channel Rack como instrumento. En su ventana, ajustes del wrapper > **Settings** > MIDI > **Output port**: un número que no usen sus MIDI Out de ahora, por ejemplo 20.
 2. En la ventana de Omnisphere, el mismo lugar, **Input port**: el mismo número.
 3. En Omnisphere las partes 1 a 8 ya escuchan los canales 1 a 8 de fábrica. Live Mode y Stack Mode van apagados, porque con ellos todas las partes responden a un solo canal.
-4. Para mezclar cada sonido aparte: en el Mixer de Omnisphere todas las partes salen por OUT A de fábrica. Se reparten de OUT A a OUT H y, en el wrapper de Omnisphere, **Processing** > **Auto map outputs**.
-
+4. Para mezclar cada sonido aparte: en el wrapper de Omnisphere, **Processing** > **Auto map outputs**, una vez por plantilla. FL pone sus 8 salidas (OUT A a H) en canales seguidos del Mixer, a partir del de Omnisphere. De fábrica todas las partes salen por OUT A; el plugin las reparte al picar "Ya la abrí" y cada pista escoge entre esos 8 canales.
 5. Así quedó en `prueba 888 - Omni Drum.flp` (30 de diciembre de 2026): Omnisphere en la pista 1 del Mixer y, con Auto map outputs, OUT A a H en las pistas 1 a 8. Snare y Clap van a BusCajas (10); los dos hats, Crash y Ride a BusPlatos (11); Kick, Tom y los dos buses a BATERIA (12), y esa al Master.
 
 FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre del `.vst3`, los proyectos guardados dicen que falta, aunque se vuelva a buscar. No lo cambies otra vez.
@@ -190,6 +190,9 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - Una lista distinta ocupa otros lugares, pero con más de 512 sonidos se enciman, y la que Omnisphere sigue trayendo le pondría a otra pista un sonido equivocado. Por eso, desde que se hace una lista distinta hasta que él pica "Ya la abrí", el plugin no manda órdenes.
 - Omnisphere a veces enseña el nombre que el sonido trae por dentro (`#Plopmelk Snare`) y no el del archivo (`AV │ Plopmelk Snare`). Es el mismo.
 - Muchos sonidos vienen con el mismo nombre en varias librerías (256 entre Analog Vibes y Electronic Production) y solo cambian de volumen o ajustes. Para "Nuevos sonidos" son el mismo.
+- La salida de cada parte (`out0` a `out7`; 0 es OUT A y 7 es OUT H) se cambia con un control de la misma lista: canal 16, controles 102 a 109. Lleva una tabla de 8 renglones, porque sin ella la parte N no baja de la salida N. `CapCC` es el valor MIDI desde el que cuenta el renglón y `CapV` los bits del float `(salida + 0.5) / 50` en hexadecimal. Con notas no sirve: al soltarlas, la parte regresa a OUT A.
+- Las salidas se mandan al picar "Ya la abrí" y al escoger un canal, nunca al abrir el proyecto: Omnisphere ya las trae. Cambiar de sonido no las mueve. Las listas hechas antes de esto no traen los controles y hay que hacerlas otra vez.
+- El plugin no puede saber en qué canal del Mixer está Omnisphere. Enseña del 1 al 8 y, si está en otro, se le dice en el menú del número.
 - FL cierra la ventana del plugin al abrir la de Omnisphere. Por eso, si falta abrir la lista, los pasos salen solos al volver.
 - El plugin no sabe qué sonido trae Omnisphere hasta que él pone uno.
 - `motor::Tipo` se guarda como número: los instrumentos nuevos van al final.

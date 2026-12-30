@@ -121,6 +121,7 @@ OchoProcessor::OchoProcessor()
         notas[n] = notaOriginal;
         ordenes[n] = -1;
         pads[n] = primerPad + i;
+        salidas[n] = i;
     }
 
     listaActual = std::make_shared<const sonidos::Lista>();
@@ -406,6 +407,11 @@ void OchoProcessor::mandarOrdenes (juce::MidiBuffer& midi, int muestras)
 {
     if (muestras <= 0)
         return;
+
+    if (pedirSalidas.exchange (false))
+        for (size_t i = 0; i < salidas.size(); ++i)
+            midi.addEvent (juce::MidiMessage::controllerEvent (sonidos::Lista::canalDeSalidas, sonidos::Lista::primerControl + (int) i,
+                                                               sonidos::Lista::valorDeSalida (salidas[i])), 0);
 
     for (size_t i = 0; i < ordenes.size(); ++i)
     {
@@ -875,6 +881,52 @@ juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
 
     avisarCambio();
     return {};
+}
+
+// Un Omnisphere nuevo saca todo por OUT A: aquí se entera de por dónde va cada pista.
+void OchoProcessor::yaAbrioLista()
+{
+    porAbrir = false;
+    pedirSalidas = true;
+    avisarCambio();
+}
+
+juce::String OchoProcessor::mandarAlMixer (int pista, int salida)
+{
+    if (! puedeCambiarSalidas())
+        return txt (abreLaLista);
+
+    salidas[(size_t) pista] = juce::jlimit (0, sonidos::Lista::numSalidas - 1, salida);
+    pedirSalidas = true;
+    avisarCambio();
+
+    juce::StringArray junto;
+    for (int i = 0; i < numPistas; ++i)
+        if (i != pista && salidaDePista (i) == salidaDePista (pista))
+            junto.add (nombreDePista (i));
+
+    return nombreDePista (pista) + " sale por el canal " + juce::String (canalDelMixer (salidaDePista (pista))) + " del Mixer"
+         + (junto.isEmpty() ? juce::String() : ", junto con " + junto.joinIntoString (", ")) + ".";
+}
+
+juce::String OchoProcessor::repartirEnElMixer()
+{
+    if (! puedeCambiarSalidas())
+        return txt (abreLaLista);
+
+    for (int i = 0; i < numPistas; ++i)
+        salidas[(size_t) i] = i;
+
+    pedirSalidas = true;
+    avisarCambio();
+    return "Cada pista sale por su propio canal del Mixer, del " + juce::String (canalDelMixer (0)) + " al "
+         + juce::String (canalDelMixer (numPistas - 1)) + ".";
+}
+
+void OchoProcessor::ponerCanalDeOmnisphere (int canal)
+{
+    canalDeOmnisphere = juce::jmax (1, canal);
+    avisarCambio();
 }
 
 // Los de su instrumento que están en la lista, de la librería escogida.
@@ -1617,6 +1669,7 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
     raiz.setProperty ("version", 1, nullptr);
     // Por nombre: la lista de géneros puede cambiar de orden entre versiones.
     raiz.setProperty ("genero", generoElegido < 0 ? juce::String() : nombresDeGeneros()[generoElegido], nullptr);
+    raiz.setProperty ("canalDeOmnisphere", canalDeOmnisphere.load(), nullptr);
     raiz.appendChild (parametros.copyState(), nullptr);
 
     for (int i = 0; i < numPistas; ++i)
@@ -1627,6 +1680,7 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
         pista.setProperty ("nota", notas[(size_t) i].load(), nullptr);
         pista.setProperty ("candado", pistaCerrada (i), nullptr);
         pista.setProperty ("pad", padDePista (i), nullptr);
+        pista.setProperty ("salida", salidaDePista (i), nullptr);
 
         if (const auto sonido = sonidoDePista (i); sonido.nombre.isNotEmpty())
         {
@@ -1682,6 +1736,8 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     seguido = -1;
     grabando = false;
     porAbrir = (bool) raiz["porAbrir"];
+    pedirSalidas = false;       // Omnisphere ya las trae en el proyecto
+    canalDeOmnisphere = juce::jmax (1, (int) raiz["canalDeOmnisphere"]);
 
     generoElegido = nombresDeGeneros().indexOf (raiz["genero"].toString());
 
@@ -1704,6 +1760,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             notas[i] = juce::jlimit (0, 127, (int) hijo["nota"]);
             cerradas[i] = (bool) hijo["candado"];     // los proyectos de antes no lo traen: abierto
             pads[i] = juce::jlimit (0, 127, (int) hijo.getProperty ("pad", primerPad + (int) i));
+            salidas[i] = juce::jlimit (0, sonidos::Lista::numSalidas - 1, (int) hijo.getProperty ("salida", (int) i));
             ordenes[i] = -1;
             const juce::ScopedLock candado (candadoNombres);
             nombres[i] = hijo["nombre"].toString();
