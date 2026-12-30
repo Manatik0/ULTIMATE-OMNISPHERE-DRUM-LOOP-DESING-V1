@@ -11,6 +11,7 @@ using motor::numPistas;
 namespace
 {
 constexpr int notaDelPatronA = 60;      // C5 en FL
+constexpr float complicadoDeFabrica = 50.0f;
 constexpr int primerPad = 36;           // los del Akai MPK Mini 3, como viene de fábrica
 constexpr double negrasPorCompas = motor::pasosPorCompas * motor::negrasPorPaso;
 constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
@@ -97,6 +98,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout OchoProcessor::crearParametr
         todos.add (std::make_unique<AudioParameterBool> (ParameterID { id ("mute", i), 1 }, "Mute " + numero, false));
     }
 
+    // Los nuevos van al final, para que FL no confunda los que ya tenía.
+    todos.add (std::make_unique<AudioParameterFloat> (ParameterID { "complicado", 1 }, "Complicado",
+                                                      NormalisableRange<float> (0.0f, 100.0f, 1.0f), complicadoDeFabrica));
     return todos;
 }
 
@@ -109,6 +113,7 @@ OchoProcessor::OchoProcessor()
     pModo = parametros.getRawParameterValue ("modo");
     pHumano = parametros.getRawParameterValue ("humano");
     pFill = parametros.getRawParameterValue ("fill");
+    pComplicado = parametros.getRawParameterValue ("complicado");
 
     for (int i = 0; i < numPistas; ++i)
     {
@@ -1550,7 +1555,7 @@ juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
     Foto nueva;
     int menosIguales = numPistas + 1;
 
-    for (int intento = 0; intento < 400 && menosIguales > 0; ++intento)
+    for (int intento = 0; intento < 1000 && menosIguales > 0; ++intento)
     {
         auto otra = variar (base, azar);
         respetarCandados (otra, anterior);
@@ -1580,6 +1585,12 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
     constexpr int largo = 32, compas = motor::pasosPorCompas;       // los géneros miden 2 compases
     auto nueva = base;
     const int vuelta = juce::jmin (largo, nueva.numPasos);          // lo que se oye de ellos
+
+    // Con la perilla a la mitad los dos valen 0 y el ritmo sale como lo trae el género. En
+    // cada orilla, uno de los dos llega a 1.
+    const double nivel = valor (pComplicado) / 100.0;
+    const double simple = juce::jmax (0.0, 1.0 - 2.0 * nivel), denso = juce::jmax (0.0, 2.0 * nivel - 1.0);
+    const double mas = 1.0 - 0.75 * simple + 2.0 * denso;           // cuánto entra de lo que se agrega
 
     const auto toca = [&azar] (double probabilidad) { return azar.nextDouble() < probabilidad; };
     const auto entre = [&azar] (int menor, int mayor) { return menor + azar.nextInt (mayor - menor + 1); };
@@ -1646,43 +1657,59 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
         cuatroPorCuatro = cuatroPorCuatro && leer (base, kick, s).prendido;
 
     if (lleva (kick))
+    {
+        const auto cabe = [&] (int s)
+        {
+            return ! golpeDeAtras (s) && (! suena (kick, s - 1) || toca (0.25 * denso))
+                && (s % 2 == 0 || s % 16 == 3 || s % 16 == 7 || s % 16 == 11 || toca (0.4 * denso));
+        };
+
+        // En lo sencillo, el 4/4 lleva a lo mucho un golpe de más.
+        const bool aLoMuchoUno = cuatroPorCuatro && toca (simple);
+        int elDeMas = -1;
+        for (int intento = 0; aLoMuchoUno && intento < 4 && elDeMas < 0; ++intento)
+            if (const int s = azar.nextInt (vuelta); s % 4 != 0 && ! leer (base, kick, s).prendido && cabe (s))
+                elDeMas = s;
+
         for (int s = 1; s < largo; ++s)
         {
             if (leer (base, kick, s).prendido)
             {
-                if (cuatroPorCuatro && s % 4 == 0)
+                if ((cuatroPorCuatro && s % 4 == 0) || (s == compas && toca (simple)))
                     continue;
 
-                if (toca (0.4))
+                if (toca (0.4 + 0.2 * simple - 0.15 * denso))
                 {
                     poner (kick, s, false);
                     const int otro = s + (toca (0.5) ? 1 : -1);
 
-                    if (toca (0.6) && otro > 0 && otro < largo && ! golpeDeAtras (otro))
+                    if (toca (0.6 - 0.6 * simple + 0.3 * denso) && otro > 0 && otro < largo && ! golpeDeAtras (otro))
                         poner (kick, otro, true);
                 }
             }
-            else if (! golpeDeAtras (s) && ! suena (kick, s - 1) && (s % 2 == 0 || s % 16 == 3 || s % 16 == 7 || s % 16 == 11))
+            else if (aLoMuchoUno ? s == elDeMas : cabe (s) && toca ((cuatroPorCuatro ? 0.06 : 0.13) * mas))
             {
-                if (toca (cuatroPorCuatro ? 0.06 : 0.13))
-                    poner (kick, s, true, 72);
+                poner (kick, s, true, 72, toca (0.2 * denso) ? Redoble::doble : Redoble::ninguno);
             }
         }
+    }
 
     //==========================================================================
     // En cada clic cambia quién toca los de atrás y qué le agrega.
     const auto agregar = [&] (int pista, int cuantos)       // golpes propios, fuera de tiempo
     {
         constexpr int lugares[] { 6, 7, 7, 10, 13, 14, 15, 15 };
+        cuantos = (int) (cuantos * mas + azar.nextDouble());       // 1.25 es a veces 1 y a veces 2
 
-        for (int intento = 0; intento < 12 && cuantos > 0 && abierta (pista); ++intento)
+        for (int intento = 0; intento < 12 * juce::jmax (1.0, mas) && cuantos > 0 && abierta (pista); ++intento)
         {
-            const int s = lugares[azar.nextInt (8)] + (vuelta > compas && toca (0.65) ? compas : 0);
+            const int s = toca (0.5 * denso) ? azar.nextInt (vuelta)
+                                             : lugares[azar.nextInt (8)] + (vuelta > compas && toca (0.65) ? compas : 0);
 
-            if (golpeDeAtras (s) || suena (kick, s) || suena (snare, s) || suena (clap, s))
+            if (s % 4 == 0 || golpeDeAtras (s) || suena (kick, s) || suena (snare, s) || suena (clap, s))
                 continue;
 
-            poner (pista, s, true, entre (56, 76), toca (0.15) ? Redoble::doble : Redoble::ninguno);
+            poner (pista, s, true, entre (56, 76), toca (0.15 * mas) ? Redoble::doble : Redoble::ninguno);
             --cuantos;
         }
     };
@@ -1754,16 +1781,21 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
             contesta = cual == 0;
         }
 
+        const bool alSuyo = ! contesta && (! abierta (otro) || (abierta (suyo) && toca (0.6)));
+
         if (contesta)
             agregar (otro, entre (1, 3));
-        else if (! abierta (otro) || (abierta (suyo) && toca (0.6)))
+        else if (alSuyo)
             agregar (abierta (suyo) ? suyo : otro, entre (0, 2) + (seOyenLosDos ? 0 : 1));
         else
             agregar (otro, entre (0, 2));
 
+        if (toca (0.8 * denso))
+            agregar (alSuyo ? otro : suyo, 1);
+
         if (abierta (snare))
             for (int s = 1; s < largo; s += 2)
-                if (! golpeDeAtras (s) && ! suena (snare, s) && ! suena (clap, s) && toca (0.08))
+                if (! golpeDeAtras (s) && ! suena (snare, s) && ! suena (clap, s) && toca (0.08 * mas * (1.0 + denso)))
                     poner (snare, s, true, entre (30, 45));     // notas fantasma
     }
 
@@ -1771,15 +1803,25 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
     // Pocos géneros traen ride: entra a veces, suave, y le deja menos trabajo al hat cerrado.
     const auto ponerRide = [&] (int pista)
     {
-        const int estilo = azar.nextInt (4);
+        const int estilo = toca (simple) ? 0 : toca (0.5 * denso) ? 4 : azar.nextInt (4);
+        const auto leToca = [estilo] (int s)
+        {
+            switch (estilo)
+            {
+                case 0:  return s % 4 == 0;
+                case 1:  return s % 4 == 2;
+                case 2:  return s % 8 == 0 || s % 8 == 4 || s % 8 == 7;
+                case 3:  return s % 8 == 0 || s % 8 == 3 || s % 8 == 6;
+                default: return s % 3 == 0;     // se cruza con el compás
+            }
+        };
 
         for (int s = 0; s < largo; ++s)
-            if (estilo == 0 ? s % 4 == 0 : estilo == 1 ? s % 4 == 2 : estilo == 2 ? s % 8 == 0 || s % 8 == 4 || s % 8 == 7
-                                                                                   : s % 8 == 0 || s % 8 == 3 || s % 8 == 6)
+            if (leToca (s))
                 poner (pista, s, true, (s % 4 == 0 ? 74 : 60) + azar.nextInt (9));
     };
 
-    if (abierta (ride) && toca (0.35))
+    if (abierta (ride) && toca (0.35 - 0.25 * simple + 0.35 * denso))
         ponerRide (ride);
 
     bool llevaRide = false;
@@ -1789,7 +1831,8 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
     if (abierto >= 0)
     {
         const bool loTrae = lleva (abierto);
-        const int estilo = loTrae && toca (0.5) ? 0 : entre (1, loTrae ? 3 : 5);
+        const int estilo = toca (0.7 * simple) ? (toca (0.5) ? 1 : 4)
+                         : loTrae && toca (0.5) ? 0 : entre (1, loTrae || toca (denso) ? 3 : 5);
         const int suelto = 2 + 4 * azar.nextInt (4), otroSuelto = toca (0.6) ? 2 + 4 * azar.nextInt (4) : 15;
 
         for (int s = 0; s < largo; ++s)
@@ -1808,6 +1851,10 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
             const bool unoPorCompas = s == suelto || s == compas + otroSuelto;
             poner (abierto, s, estilo == 1 ? alFinal : estilo == 2 ? contratiempo : estilo == 3 ? unoPorCompas : false, entre (70, 86));
         }
+
+        for (int s = 0; s < largo; ++s)
+            if (s % 4 >= 2 && ! suena (abierto, s) && toca (0.15 * denso))
+                poner (abierto, s, true, entre (60, 76));
     }
 
     if (cerrado >= 0 && (lleva (cerrado) || toca (0.75)))
@@ -1821,10 +1868,17 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
         }
 
         int estilo = lleva (cerrado) ? azar.nextInt (8) : entre (3, 7);     // 0 a 2: el del género
-        if (llevaRide && estilo > 2)
+        if (toca (0.85 * simple))
+            estilo = toca (0.5) ? 8 : toca (0.6) ? 3 : 6;
+        else if (toca (0.85 * denso))
+            estilo = toca (0.65) ? 4 : 7;
+        else if (llevaRide && estilo > 2)
             estilo = toca (0.5) ? 5 : 6;
         if (estilo == 6 && contratiempos > 3)       // ahí va el abierto
-            estilo = 7;
+            estilo = simple > 0.0 ? 8 : 7;
+
+        const double siRedobla = redobla ? 1.0 - simple : 0.0;
+        const double conDoble = 0.12 * siRedobla + 0.16 * denso, conTresillo = 0.08 * siRedobla + 0.08 * denso;
 
         for (int s = 0; s < largo; ++s)
         {
@@ -1837,29 +1891,33 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
             else if (estilo == 5) prendido = s % 8 == 0 || s % 8 == 3 || s % 8 == 6;
             else if (estilo == 6) prendido = s % 4 == 2;
             else if (estilo == 7) prendido = s % 4 != 1;
+            else if (estilo == 8) prendido = s % 4 == 0;
 
-            if (s % 4 != 0 && toca (0.08))
+            if (s % 4 != 0 && toca (0.08 - 0.06 * simple + 0.04 * denso))
                 prendido = ! prendido;
 
             auto redoble = Redoble::ninguno;
-            if (redobla && prendido && s % 16 != 0)
-                redoble = toca (0.12) ? Redoble::doble
-                        : s % 2 == 0 && s % 16 < 14 && toca (0.08) ? Redoble::tresillo : Redoble::ninguno;
+            if (prendido && s % 16 != 0)
+                redoble = toca (conDoble) ? Redoble::doble
+                        : s % 2 == 0 && s % 16 < 14 && toca (conTresillo) ? Redoble::tresillo : Redoble::ninguno;
 
             poner (cerrado, s, prendido, juce::jlimit (30, 100, fuerza - 8 + azar.nextInt (17)), redoble);
         }
     }
 
     //==========================================================================
-    // Uno o dos golpes fuera de tiempo que se repiten cada medio compás.
+    // Uno o dos golpes fuera de tiempo que se repiten cada medio compás; en lo más
+    // complicado, cada 3 o 5 pasos, para que se crucen con él.
     const auto ponerCelda = [&] (int pista, int laPrimera)
     {
         constexpr int celdas[][2] { { 3, 6 }, { 2, 5 }, { 3, 7 }, { 6, 7 }, { 2, 6 }, { 5, 5 }, { 3, 3 } };
         const auto& celda = celdas[azar.nextInt (7)];
+        const bool cruzada = toca (0.5 * denso);
+        const int cada = toca (0.5) ? 3 : 5;
 
         for (int s = 0; s < largo; ++s)
-            if ((s % 8 == celda[0] || s % 8 == celda[1]) && ! suena (laPrimera, s) && ! toca (0.15))
-                poner (pista, s, true, entre (56, 76));
+            if ((cruzada ? s % cada == 2 : s % 8 == celda[0] || s % 8 == celda[1]) && ! suena (laPrimera, s) && ! toca (0.15))
+                poner (pista, s, true, entre (56, 76), toca (0.15 * denso) ? Redoble::doble : Redoble::ninguno);
     };
 
     for (const int pista : { tom, percusion })
@@ -1868,30 +1926,38 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
             {
                 if (leer (base, pista, s).prendido)
                 {
-                    if (toca (0.2))
+                    if (toca (0.2 + 0.35 * simple))
                         poner (pista, s, false);
                 }
-                else if (toca (0.08))
+                else if (toca (0.08 * mas))
                 {
                     poner (pista, s, true, 65);
                 }
             }
 
-    if (percusion >= 0 && ! lleva (percusion) && toca (0.7))
+    if (percusion >= 0 && ! lleva (percusion) && toca (0.7 - 0.45 * simple + 0.3 * denso))
         ponerCelda (percusion, -1);
 
-    const bool conTom = lleva (tom);
-    const int remate = tom < 0 ? 0 : azar.nextInt (100);        // el tom que el género no trae
+    // Un tom que el género no trae cierra la frase, con dos golpes o con un remate corrido.
+    const bool conTom = lleva (tom), entraTom = tom >= 0 && ! conTom && toca (0.6 - 0.45 * simple + 0.35 * denso);
+    const bool remata = tom >= 0 && (conTom ? toca (0.3 * mas) : entraTom && toca (0.5));
 
-    if (tom >= 0 && ! conTom && remate >= 70)                   // dos golpes al final de cada frase
-        for (const int s : remate < 85 ? std::initializer_list<int> { vuelta - 6, vuelta - 3 } : std::initializer_list<int> { vuelta - 5, vuelta - 2 })
-            poner (tom, s, true, s > vuelta - 4 ? 82 : 68);
+    if (entraTom && ! remata)
+    {
+        const int antes = toca (0.5) ? 6 : 5;
+        poner (tom, vuelta - antes, true, 68);
+        poner (tom, vuelta - antes + 3, true, 82);
+    }
+
+    for (const int pista : { tom, percusion })
+        if (pista >= 0 && toca (0.6 * denso))
+            ponerCelda (pista, pista);
 
     if (crash >= 0)
     {
-        const bool entra = toca (lleva (crash) ? 0.7 : 0.4), tarde = toca (0.2);
-        poner (crash, 0, entra && ! tarde, 95);
-        poner (crash, compas, entra && tarde, 95);
+        const bool entra = toca (lleva (crash) ? 0.7 : 0.4), tarde = toca (0.2), dosVeces = toca (0.4 * denso);
+        poner (crash, 0, entra && (! tarde || dosVeces), 95);
+        poner (crash, compas, entra && (tarde || dosVeces), 95);
     }
 
     //==========================================================================
@@ -1901,7 +1967,7 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
         const auto tipo = tipoDePista (i);
         const int primera = pistaDe (tipo);
 
-        if (primera == i || sinGenero (tipo) || ! toca (0.8))
+        if (primera == i || sinGenero (tipo) || ! toca (0.8 - 0.4 * simple))
             continue;
 
         if (tipo == Tipo::ride)
@@ -1911,7 +1977,7 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
         else if (tipo == Tipo::kick || tipo == Tipo::snare || tipo == Tipo::clap)
         {
             for (int s = 0; s < largo; ++s)
-                if (suena (primera, s) && toca (0.45))
+                if (suena (primera, s) && toca (0.45 + 0.3 * denso))
                     poner (i, s, true, leer (nueva, primera, s).fuerza);
         }
         else
@@ -1929,8 +1995,7 @@ OchoProcessor::Foto OchoProcessor::variar (const Foto& base, juce::Random& azar)
             for (int s = largo; s < motor::maxPasos; ++s)
                 poner (i, s, false);
 
-    // A veces, un remate de tom al final.
-    if (tom >= 0 && (conTom ? toca (0.3) : remate >= 40 && remate < 70))
+    if (remata)
         for (int i = 0; i < 4; ++i)
             if (i == 3 || toca (0.65))
                 poner (tom, nueva.numPasos - 4 + i, true, 55 + 13 * i);
@@ -2016,7 +2081,14 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     const auto raiz = juce::ValueTree::fromXml (*xml);
 
     if (const auto guardados = raiz.getChildWithName (parametros.state.getType()); guardados.isValid())
-        parametros.replaceState (guardados.createCopy());
+    {
+        auto copiados = guardados.createCopy();
+
+        if (! copiados.getChildWithProperty ("id", "complicado").isValid())     // un proyecto de antes de esta perilla
+            copiados.appendChild (juce::ValueTree ("PARAM", { { "id", "complicado" }, { "value", complicadoDeFabrica } }), nullptr);
+
+        parametros.replaceState (copiados);
+    }
 
     seguido = -1;
     grabando = false;

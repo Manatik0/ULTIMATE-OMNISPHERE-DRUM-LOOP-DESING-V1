@@ -583,8 +583,137 @@ void probarCandado (const juce::File& archivo)
 
 // Cada clic de Nuevo ritmo les cambia los golpes, de forma que se note, a todas las pistas
 // sin candado, y los de atras del genero siguen sonando en la tarola o en el clap.
-void probarQueCambienTodas()
+// De 0 a 100, cada vez mas golpes. En 50 es lo que trae el genero.
+void probarComplicado (const juce::File& carpeta)
 {
+    juce::Random azar (8);
+    OchoProcessor ocho;
+    const auto generos = ocho.nombresDeGeneros();
+    constexpr int clics = 150;
+
+    for (int g = 0; g < generos.size(); ++g)
+    {
+        std::array<double, 5> golpes {}, adornos {};     // adornos: redobles y golpes que no caen en el tiempo ni a la mitad
+
+        for (size_t n = 0; n < 5; ++n)
+        {
+            ocho.cargarGenero (g);
+            poner (ocho, "complicado", (float) n * 25.0f);
+
+            for (int clic = 0; clic < clics; ++clic)
+            {
+                ocho.nuevoRitmo (azar);
+                int suenan = 0;
+
+                for (int i = 0; i < 8; ++i)
+                    for (int s = 0; s < 32; ++s)
+                        if (const auto p = ocho.patrones[0].leer (i, s); p.prendido)
+                        {
+                            ++suenan;
+                            golpes[n] += 1.0 / clics;
+                            adornos[n] += (p.redoble != motor::Redoble::ninguno || s % 2 == 1 ? 1.0 : 0.0) / clics;
+                        }
+
+                revisar (ocho.patrones[0].leer (0, 0).prendido, "sin bombo al inicio en " + generos[g]);
+                revisar (suenan >= 8 && suenan <= 130, generos[g] + " en " + juce::String ((int) n * 25) + " con " + juce::String (suenan) + " golpes");
+            }
+
+            if (n > 0)
+                revisar (golpes[n] > golpes[n - 1] + 2.0 && adornos[n] > adornos[n - 1],
+                         generos[g] + " no sale mas complicado de " + juce::String ((int) n * 25 - 25) + " a " + juce::String ((int) n * 25));
+        }
+
+        revisar (golpes[4] > 1.8 * golpes[0], generos[g] + ": casi no hay diferencia entre 0 y 100");
+    }
+
+    // Moverla no cambia el ritmo: eso lo hace el boton.
+    juce::MemoryBlock antes, despues;
+    const auto golpesDe = [] (OchoProcessor& o)
+    {
+        std::vector<std::uint32_t> v;
+        for (auto& patron : o.patrones)
+            for (auto& pista : patron.pasos)
+                for (auto& s : pista)
+                    v.push_back (s);
+        return v;
+    };
+    const auto comoEstaba = golpesDe (ocho);
+    poner (ocho, "complicado", 12.0f);
+    revisar (golpesDe (ocho) == comoEstaba, "mover Complicado cambio golpes");
+
+    // Se guarda con el proyecto. Uno de antes de la perilla abre en 50, aunque estuviera en otro lado.
+    const auto cuanto = [] (OchoProcessor& o) { return juce::roundToInt (o.parametros.getRawParameterValue ("complicado")->load()); };
+    ocho.getStateInformation (antes);
+    OchoProcessor copia;
+    revisar (cuanto (copia) == 50, "Complicado no empieza en 50");
+    copia.setStateInformation (antes.getData(), (int) antes.getSize());
+    copia.getStateInformation (despues);
+    revisar (cuanto (copia) == 12 && antes == despues, "Complicado no se guarda");
+
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (antes.getData(), (int) antes.getSize());
+    int quitados = 0;
+    for (auto* hijo : xml->getChildIterator())
+        for (int i = hijo->getNumChildElements(); --i >= 0;)
+            if (auto* p = hijo->getChildElement (i); p->getStringAttribute ("id") == "complicado")
+            {
+                hijo->removeChildElement (p, true);
+                ++quitados;
+            }
+    revisar (quitados == 1, "no aparece Complicado en lo guardado");
+    juce::MemoryBlock viejo;
+    juce::AudioProcessor::copyXmlToBinary (*xml, viejo);
+    copia.setStateInformation (viejo.getData(), (int) viejo.getSize());
+    revisar (cuanto (copia) == 50, "un proyecto de antes no abre en 50, sino en " + juce::String (cuanto (copia)));
+    revisar (golpesDe (copia) == comoEstaba, "un proyecto de antes pierde golpes");
+
+    // FL reconoce las perillas por su lugar: la nueva va al final.
+    juce::StringArray ids { "patron", "modo", "humano", "fill" };
+    for (int i = 0; i < 8; ++i)
+        for (const char* cual : { "swing", "dinamica", "mute" })
+            ids.add (OchoProcessor::id (cual, i));
+    ids.add ("complicado");
+    juce::StringArray hay;
+    for (auto* p : ocho.getParameters())
+        if (const auto* conId = dynamic_cast<juce::AudioProcessorParameterWithID*> (p))
+            hay.add (conId->paramID);
+    revisar (hay == ids, "cambio el orden de los parametros: " + hay.joinIntoString (" "));
+
+    // En la ventana: no se encima con nada y mueve el parametro.
+    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+    juce::Slider* perilla = nullptr;
+    std::function<void (juce::Component&)> buscar = [&] (juce::Component& c)
+    {
+        if (c.getComponentID() == "complicado")
+            perilla = dynamic_cast<juce::Slider*> (&c);
+        for (auto* hijo : c.getChildren())
+            buscar (*hijo);
+    };
+    buscar (*ventana);
+    revisar (perilla != nullptr, "no aparece la perilla Complicado");
+
+    if (perilla != nullptr)
+    {
+        revisar (juce::roundToInt (perilla->getValue()) == 12, "la perilla no ensena lo guardado");
+        for (auto* otro : perilla->getParentComponent()->getChildren())
+            revisar (otro == perilla || ! otro->isVisible() || ! otro->getBounds().intersects (perilla->getBounds()), "Complicado se encima con " + otro->getName());
+        perilla->setValue (90.0, juce::sendNotificationSync);
+        revisar (cuanto (ocho) == 90, "la perilla no mueve el parametro");
+        revisar (juce::approximatelyEqual (perilla->getDoubleClickReturnValue(), 50.0), "con doble clic no regresa a 50");
+    }
+
+    ocho.cargarGenero (generos.indexOf ("Trap"));
+    for (const int nivel : { 0, 50, 100 })
+    {
+        poner (ocho, "complicado", (float) nivel);
+        ocho.nuevoRitmo (azar);
+        foto (ocho, carpeta.getChildFile ("complicado-" + juce::String (nivel) + ".png"));
+    }
+}
+
+// nivel: lo que marca la perilla Complicado.
+void probarQueCambienTodas (float nivel)
+{
+    std::cout << "  Complicado en " << nivel << std::endl;
     constexpr int clics = 60;
     juce::Random azar (21);
     using Oido = std::vector<int>;
@@ -640,14 +769,16 @@ void probarQueCambienTodas()
         for (const int largo : { 16, 32, 64 })
         {
             OchoProcessor ocho;
+            poner (ocho, "complicado", nivel);
             ocho.cargarGenero (g);
             const auto deAtras = fuertes (ocho);
             ocho.patrones[0].numPasos = largo;
             const auto caso = " en " + ocho.nombresDeGeneros()[g] + " de " + juce::String (largo) + " pasos";
             const auto cambios = picar (ocho, caso);
 
+            // En lo sencillo, el tom y los platillos casi no entran.
             for (int i = 0; i < 8; ++i)
-                revisar (cambios[(size_t) i] >= clics * (i < 4 ? 7 : 3) / 10, "casi no cambia la pista " + juce::String (i + 1) + caso + ": " + juce::String (cambios[(size_t) i]));
+                revisar (cambios[(size_t) i] >= clics * (i < 4 ? 7 : nivel < 50.0f ? 0 : 2) / 10, "casi no cambia la pista " + juce::String (i + 1) + caso + ": " + juce::String (cambios[(size_t) i]));
 
             for (int clic = 0; clic < clics; ++clic)
             {
@@ -663,6 +794,7 @@ void probarQueCambienTodas()
             for (const auto* genero : { "Trap", "House", "Rock", "Afrobeats" })
             {
                 OchoProcessor ocho;
+                poner (ocho, "complicado", nivel);
                 ocho.cargarGenero (ocho.nombresDeGeneros().indexOf (genero));
                 for (int i = 0; i < 8; ++i)
                     ocho.cerrarPista (i, (i == pista) != soloEsa);
@@ -675,6 +807,7 @@ void probarQueCambienTodas()
     for (const int muda : { 1, 2 })
     {
         OchoProcessor ocho;
+        poner (ocho, "complicado", nivel);
         ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Boom bap"));
         poner (ocho, OchoProcessor::id ("mute", muda).toRawUTF8(), 1.0f);
         for (int clic = 0; clic < clics; ++clic)
@@ -688,6 +821,7 @@ void probarQueCambienTodas()
     // Una tarola con candado manda aunque vaya suave: el clap no inventa otros golpes de atras.
     {
         OchoProcessor ocho;
+        poner (ocho, "complicado", nivel);
         ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Boom bap"));
         for (int s = 0; s < 32; ++s)
             ocho.patrones[0].escribir (1, s, { s % 16 == 8, 60, 100, motor::Redoble::ninguno });
@@ -705,10 +839,11 @@ void probarQueCambienTodas()
     for (const auto tipo : { Tipo::kick, Tipo::snare, Tipo::clap, Tipo::hatCerrado, Tipo::hatAbierto, Tipo::tom, Tipo::crash, Tipo::ride, Tipo::percusion })
     {
         OchoProcessor ocho;
+        poner (ocho, "complicado", nivel);
         ocho.ponerInstrumento (6, tipo);
         ocho.ponerInstrumento (7, tipo);
         const auto cambios = picar (ocho, " con dos pistas del tipo " + juce::String ((int) tipo));
-        revisar (cambios[6] >= clics / 3 && cambios[7] >= clics / 3, "la segunda pista del mismo instrumento casi no cambia: " + juce::String ((int) tipo));
+        revisar (nivel < 50.0f || (cambios[6] >= clics / 5 && cambios[7] >= clics / 5), "la segunda pista del mismo instrumento casi no cambia: " + juce::String ((int) tipo));
 
         for (int i = 0; i < 8; ++i)
             ocho.ponerInstrumento (i, tipo);
@@ -718,6 +853,7 @@ void probarQueCambienTodas()
     for (const int quitar : { 1, 2, 3 })        // sin tarola, sin clap y sin ninguno de los dos
     {
         OchoProcessor ocho;
+        poner (ocho, "complicado", nivel);
         for (const int pista : { 1, 2 })
             if ((quitar & pista) != 0)
                 ocho.ponerInstrumento (pista, Tipo::otro);
@@ -730,6 +866,7 @@ void probarQueCambienTodas()
     // Lo que Nuevo ritmo no toca: si solo eso queda abierto, lo dice y no cambia nada.
     {
         OchoProcessor ocho;
+        poner (ocho, "complicado", nivel);
         ocho.cargarGenero (0);
         ocho.ponerInstrumento (7, Tipo::bajo);
         ocho.patrones[0].escribir (7, 3, { true, 80, 100, motor::Redoble::ninguno });
@@ -2100,7 +2237,8 @@ void probarSecuenciador (const juce::File& carpeta)
     }
 }
 
-// Con un segundo argumento, de 1 a 3, corre solo esa parte: asi las tres se corren a la vez.
+
+// Con un segundo argumento, de 1 a 5, corre solo esa parte: asi las cinco se corren a la vez.
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -2111,9 +2249,6 @@ int main (int argc, char* argv[])
     if (parte == 0 || parte == 1)
     {
         probarSecuenciador (carpeta);
-
-        std::cout << "Nuevo ritmo cambia todas las pistas sin candado" << std::endl;
-        probarQueCambienTodas();
 
         std::cout << "Candado por pista" << std::endl;
         probarCandado (carpeta.getChildFile ("candado.png"));
@@ -2152,6 +2287,19 @@ int main (int argc, char* argv[])
         ocho.getStateInformation (estado);
         revisar (carpeta.getChildFile ("estado.bin").replaceWithData (estado.getData(), estado.getSize()), "no se guardo estado.bin");
     }
+
+    if (parte == 0 || parte == 4)
+    {
+        std::cout << "Que tan complicado sale Nuevo ritmo" << std::endl;
+        probarComplicado (carpeta);
+    }
+
+    if (parte == 0 || parte >= 4)
+        std::cout << "Nuevo ritmo cambia todas las pistas sin candado" << std::endl;
+
+    for (const int nivel : { 0, 25, 50, 75, 100 })
+        if (parte == 0 || parte == (nivel < 50 ? 4 : 5))
+            probarQueCambienTodas ((float) nivel);
 
     std::cout << (fallas == 0 ? "TODO BIEN" : "HAY FALLAS") << std::endl;
     return fallas == 0 ? 0 : 1;

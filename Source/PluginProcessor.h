@@ -72,7 +72,9 @@ public:
 
     juce::StringArray nombresDeGeneros() const;
     juce::String cargarGenero (int indice);     // regresa el mensaje para el usuario
-    juce::String nuevoRitmo (juce::Random& azar);   // inventa uno del género escogido
+    // Inventa uno del género escogido. La perilla Complicado dice con cuántos golpes: 50 es
+    // lo que trae el género.
+    juce::String nuevoRitmo (juce::Random& azar);
     int numGeneroElegido() const                { return generoElegido; }   // -1 = cualquiera
     void elegirCualquierGenero();
 
@@ -202,7 +204,7 @@ private:
     void tocarPruebas (juce::MidiBuffer& midi, int primeraMuestra, int muestras);
     void callarPruebas (juce::MidiBuffer& midi);
 
-    Valor pPatron = nullptr, pModo = nullptr, pHumano = nullptr, pFill = nullptr;
+    Valor pPatron = nullptr, pModo = nullptr, pHumano = nullptr, pFill = nullptr, pComplicado = nullptr;
     std::array<Valor, motor::numPistas> pSwing {}, pDinamica {}, pMute {};
 
     std::array<std::atomic<int>, motor::numPistas> tipos {}, notas {};

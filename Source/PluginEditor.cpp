@@ -942,6 +942,20 @@ public:
         };
         addAndMakeVisible (pads);
 
+        perilla (complicado, "complicado", enlaceComplicado, Colour { 0xff7c5cff });     // del color de Nuevo ritmo
+        complicado.setComponentID ("complicado");
+        complicado.setDoubleClickReturnValue (true, 50.0);
+        complicado.setTooltip (txt ("Qué tan complicado sale el Nuevo ritmo: de muy sencillo a súper complicado. En 50 sale como lo trae el género"));
+        complicado.onValueChange = [this]
+        {
+            if (! complicado.isMouseOverOrDragging())       // la movió FL o se abrió otro proyecto
+                return;
+
+            const int cuanto = juce::roundToInt (complicado.getValue());
+            decir (txt ("Nuevo ritmo sale ") + txt (cuanto < 20 ? "muy sencillo" : cuanto < 40 ? "sencillo" : cuanto <= 60 ? "normal"
+                                                   : cuanto <= 80 ? "complicado" : "súper complicado") + txt (". Pícalo para oírlo."));
+        };
+
         perilla (humano, "humano", enlaceHumano, color::acento);
         humano.setTooltip (txt ("Mueve un poco el tiempo y la fuerza de cada golpe"));
 
@@ -1086,8 +1100,9 @@ public:
         g.setFont (letra (11.0f, true));
         titulo (g, txt ("PATRÓN"), 160, 316);
         titulo (g, "COMPASES", 512, 108);
-        titulo (g, txt ("GÉNERO"), 656, 116);
-        titulo (g, "HUMANO", 1000, 70);
+        titulo (g, txt ("GÉNERO"), 656, 110);
+        titulo (g, "COMPLICADO", 882, 86);
+        titulo (g, "HUMANO", 1032, 70);
         titulo (g, "MODO", 1112, 184);
         g.drawText ("SWING", 1099, 82, 60, 18, juce::Justification::centred);
         g.drawText (txt ("DINÁMICA"), 1158, 82, 94, 18, juce::Justification::centred);
@@ -1128,10 +1143,11 @@ public:
         for (int i = 0; i < 3; ++i)
             compases[(size_t) i].setBounds (512 + i * 37, 26, 34, 34);
 
-        genero.setBounds (656, 26, 116, 34);
-        nuevo.setBounds (780, 26, 116, 34);
-        fill.setBounds (912, 26, 66, 34);
-        humano.setBounds (1012, 22, 46, 46);
+        genero.setBounds (656, 26, 110, 34);
+        nuevo.setBounds (774, 26, 110, 34);
+        complicado.setBounds (902, 22, 46, 46);
+        fill.setBounds (968, 26, 56, 34);
+        humano.setBounds (1044, 22, 46, 46);
         librerias.setBounds (12, pieY + 10, 256, 30);
         otrosSonidos.setBounds (276, pieY + 10, 132, 30);
         grabar.setBounds (432, pieY + 10, 92, 30);
@@ -1761,8 +1777,8 @@ private:
     std::array<juce::TextButton, 3> compases;
     std::array<juce::TextButton, 2> paginas, modo;
     juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos, grabar, pads;
-    juce::Slider humano;
-    std::unique_ptr<Estado::SliderAttachment> enlaceHumano;
+    juce::Slider humano, complicado;
+    std::unique_ptr<Estado::SliderAttachment> enlaceHumano, enlaceComplicado;
     std::array<Fila, numPistas> filas;
     Cuadricula cuadricula;
     PanelDePaso panel;
