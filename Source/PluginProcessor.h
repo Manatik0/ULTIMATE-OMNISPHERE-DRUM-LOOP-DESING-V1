@@ -3,9 +3,11 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "Motor.h"
+#include "Sonidos.h"
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 // Los textos del código van en UTF-8.
@@ -57,11 +59,12 @@ public:
 
     juce::String nombreDePista (int pista) const;
     void cambiarNombre (int pista, const juce::String& nombre);
-    void cambiarTipo (int pista, motor::Tipo tipo);
+    void ponerInstrumento (int pista, motor::Tipo tipo);        // el tipo, su nombre y su nota
     motor::Tipo tipoDePista (int pista) const                   { return (motor::Tipo) tipos[(size_t) pista].load(); }
     int notaDePista (int pista) const                           { return notas[(size_t) pista].load(); }
     void cambiarNota (int pista, int nota);
-    // Con candado, ni Nuevo ritmo ni un género le cambian golpes, swing o dinámica.
+    // Con candado, ni Nuevo ritmo ni un género le cambian golpes, swing o dinámica, y
+    // Nuevos sonidos no le cambia el sonido.
     bool pistaCerrada (int pista) const                         { return cerradas[(size_t) pista]; }
     void cerrarPista (int pista, bool cerrada);
 
@@ -77,17 +80,35 @@ public:
     juce::String guardarEnBiblioteca (const juce::String& nombre);
     juce::String cargarDeBiblioteca (const juce::File& archivo);
 
+    // Sonidos de Omnisphere. Una nota por los canales 9 a 16 le cambia el sonido a una
+    // parte; qué nota es de qué sonido lo dice la lista que Omnisphere tiene cargada.
+    const sonidos::Catalogo& catalogo();                        // la primera vez lee el disco
+    std::shared_ptr<const sonidos::Lista> listaDeSonidos() const;
+    juce::String hacerLista (const juce::StringArray& librerias);   // vacío = quedó
+    // Con una lista recién hecha no se manda nada: la que Omnisphere sigue trayendo
+    // podría ponerle a otra pista un sonido equivocado.
+    bool faltaAbrirLista() const                                { return porAbrir; }
+    void yaAbrioLista()                                         { porAbrir = false; avisarCambio(); }
+    juce::String libreriaElegida() const;                       // vacío = todas las de la lista
+    void elegirLibreria (const juce::String& libreria);
+    sonidos::Tipos tiposDePistas() const;
+    bool tieneSonidos (int pista) const;                        // en la lista, de su instrumento
+    sonidos::Sonido sonidoDePista (int pista) const;            // sin nombre = no lo puso el plugin
+    juce::String cambiarSonido (int pista, int saltos);         // el siguiente o el anterior
+    juce::String escogerSonido (int pista, int indice);
+    juce::String nuevosSonidos (juce::Random& azar);
+
     void copiarPatron();
     void pegarPatron();
     void limpiarPatron();
-    void deshacer();                            // regresa lo último que se borró o reemplazó
+    juce::String deshacer();                    // regresa lo último que se borró o reemplazó
     bool hayCopia() const                                       { return copia.lleno; }
     bool hayDeshacer() const                                    { return ! historial.empty(); }
     void avisarCambio();                        // para que FL sepa que hay algo que guardar
 
     juce::AudioProcessorValueTreeState parametros;
     std::array<motor::Patron, numPatrones> patrones;
-    juce::File carpetaDePatrones;
+    juce::File carpetaDePatrones, carpetaDeOmnisphere;
 
     std::atomic<int> pasoActual { -1 };         // -1 = detenido
     std::atomic<int> patronSonando { -1 };
@@ -111,6 +132,8 @@ private:
         static constexpr int mismoGenero = -2;
         int genero = mismoGenero;       // el que Deshacer regresa; -1 = cualquiera
         bool regresaAjustes = false;    // Deshacer las pone solo si lo que se hizo las cambió
+        std::array<sonidos::Sonido, motor::numPistas> sonidos;
+        bool soloSonidos = false;       // Deshacer regresa los sonidos y no toca los golpes
     };
 
     Foto tomarFoto() const;
@@ -119,6 +142,10 @@ private:
     Foto armarGenero (int indice, bool conAjustes, juce::StringArray& sinPista);
     Foto variar (const Foto& base, juce::Random& azar) const;
     void respetarCandados (Foto& nueva, const Foto& anterior) const;
+    void conservarSinGenero (Foto& nueva, const Foto& anterior) const;
+    std::vector<int> candidatos (const sonidos::Lista& actual, int pista) const;
+    void mandarSonido (const sonidos::Lista& actual, int pista, int indice, bool probar);
+    juce::String regresarSonidos (const Foto& anterior);
     int cuantasCerradas() const;
     void ponerParametro (const juce::String& idParametro, float valorReal);
 
@@ -129,14 +156,26 @@ private:
     void tocarCancion (juce::MidiBuffer& midi, const juce::MidiBuffer& entrada, double negrasPorMuestra, int muestras);
     void apagarTodo (juce::MidiBuffer& midi, int muestra);
     void detener (juce::MidiBuffer& midi);
+    void mandarOrdenes (juce::MidiBuffer& midi, int muestras);
+    void tocarPruebas (juce::MidiBuffer& midi, int muestras);
+    void callarPruebas (juce::MidiBuffer& midi);
 
     Valor pPatron = nullptr, pModo = nullptr, pHumano = nullptr, pFill = nullptr;
     std::array<Valor, motor::numPistas> pSwing {}, pDinamica {}, pMute {};
 
     std::array<std::atomic<int>, motor::numPistas> tipos {}, notas {};
     std::array<std::atomic<bool>, motor::numPistas> cerradas {};
+    std::array<std::atomic<int>, motor::numPistas> ordenes {};      // lugar en la lista; -1 = ninguna
+    std::array<std::atomic<bool>, motor::numPistas> pedirPrueba {}; // que se oiga al cambiarlo
+    std::atomic<bool> porAbrir { false };
+
+    juce::CriticalSection candadoNombres;       // de lo que sigue; el hilo de audio no lo toca
     std::array<juce::String, motor::numPistas> nombres;
-    juce::CriticalSection candadoNombres;       // el hilo de audio no lo toca
+    std::array<sonidos::Sonido, motor::numPistas> puestos;
+    std::shared_ptr<const sonidos::Lista> listaActual;
+    juce::String libreriaActiva;
+
+    sonidos::Catalogo todosLosSonidos;
     juce::var generos;
     Foto copia;
     std::vector<Foto> historial;                // para Deshacer, el más nuevo al final
@@ -152,6 +191,10 @@ private:
     double finMotor = 0.0;          // lo mismo en el tiempo del motor
     double desfase = 0.0;           // tiempo del motor = ppq + desfase
     int notaActiva = -1;            // modo Canción
+    struct Orden { int lugar = -1, faltan = 0; int canal() const { return sonidos::Lista::primerCanal + lugar / 128; } };
+    std::array<Orden, motor::numPistas> mandadas;
+    struct Prueba { int faltan = 0, nota = 60; bool suena = false; };   // faltan: muestras
+    std::array<Prueba, motor::numPistas> pruebas;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OchoProcessor)
 };

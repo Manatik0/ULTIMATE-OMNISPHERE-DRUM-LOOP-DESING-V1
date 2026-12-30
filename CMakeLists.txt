@@ -21,7 +21,8 @@ juce_add_plugin(Ocho
 
 target_sources(Ocho PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/Sonidos.cpp)
 
 target_compile_definitions(Ocho PUBLIC
     JUCE_WEB_BROWSER=0

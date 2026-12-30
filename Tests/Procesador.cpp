@@ -1,10 +1,13 @@
 // Prueba el plugin por dentro, saca fotos de la ventana y deja un estado
 // guardado para que OchoHost se lo cargue al VST3 compilado.
 #include "../Source/PluginProcessor.h"
+#include "../Source/Dibujos.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace
@@ -117,13 +120,17 @@ void poner (OchoProcessor& ocho, const char* idParametro, float valor)
     p->setValueNotifyingHost (p->convertTo0to1 (valor));
 }
 
-void foto (OchoProcessor& ocho, const juce::File& archivo)
+void guardarFoto (const juce::Image& imagen, const juce::File& archivo)
 {
-    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
-    const auto imagen = ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f);
     archivo.deleteFile();
     juce::FileOutputStream salida (archivo);
     revisar (salida.openedOk() && juce::PNGImageFormat().writeImageToStream (imagen, salida), "no se guardó la foto");
+}
+
+void foto (OchoProcessor& ocho, const juce::File& archivo)
+{
+    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+    guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo);
 }
 }
 
@@ -358,9 +365,9 @@ void probarBiblioteca (const juce::File& carpeta)
 
     // Con las pistas en otro orden, cada sonido busca la de su tipo.
     OchoProcessor revuelto;
-    revuelto.cambiarTipo (0, motor::Tipo::snare);
-    revuelto.cambiarTipo (1, motor::Tipo::kick);
-    revuelto.cambiarTipo (3, motor::Tipo::otro);
+    revuelto.ponerInstrumento (0, motor::Tipo::snare);
+    revuelto.ponerInstrumento (1, motor::Tipo::kick);
+    revuelto.ponerInstrumento (3, motor::Tipo::otro);
     const auto mensaje = revuelto.cargarDeBiblioteca (archivos[0]);
     revisar (revuelto.patrones[0].leer (0, 63).prendido && revuelto.patrones[0].leer (1, 0).prendido, "no busco la pista por tipo");
     revisar (mensaje.contains ("Closed Hat"), "no avisa que falta pista");
@@ -573,6 +580,554 @@ void probarCandado (const juce::File& archivo)
     revisar (copia.pistaCerrada (3) && ! copia.pistaCerrada (0), "el candado no se guarda");
 }
 
+//==============================================================================
+// Un Omnisphere de mentira: dos librerias con baterias y una que solo trae bajos.
+void armarOmnisphere (const juce::File& carpeta)
+{
+    const auto fabrica = carpeta.getChildFile ("Settings Library").getChildFile ("Patches").getChildFile ("Factory");
+    carpeta.deleteRecursively();
+    fabrica.createDirectory();
+    sonidos::archivoDeLista (carpeta).getParentDirectory().createDirectory();
+
+    const auto archivo = [] (const juce::String& nombre) { return "<FILE name=\"" + nombre + "\" offset=\"12\" size=\"34\"/>\n"; };
+    const auto varios = [&] (const juce::String& prefijo, const juce::String& nombre, int cuantos)
+    {
+        juce::String t;
+        for (int i = cuantos; i > 0; --i)       // al reves: la lista los ordena
+            t << archivo (txt (prefijo.toRawUTF8()) + txt (" \xe2\x94\x82 ") + nombre + " " + juce::String (i) + ".prt_omn");
+        return t;
+    };
+    const auto dir = [] (const juce::String& nombre, const juce::String& dentro) { return "<DIR name=\"" + nombre + "\">\n" + dentro + "</DIR>\n"; };
+    const auto guardar = [&] (const juce::String& nombre, const juce::String& indice, int relleno)
+    {
+        juce::MemoryOutputStream s;
+        s << "<FileSystem>\n";
+        for (int i = 0; i < relleno; ++i)
+            s << "<FILE name=\"x.txt\" offset=\"0\" size=\"0\"/>\n";
+        s << indice << "</FileSystem>\n";
+        for (int i = 0; i < 5000; ++i)
+            s.writeByte ((char) (i * 37));
+        fabrica.getChildFile (nombre + ".db").replaceWithData (s.getData(), s.getDataSize());
+    };
+
+    const auto bateria = [&] (const juce::String& p, int n)
+    {
+        return dir ("Drums + Perc", dir ("Kicks", varios (p, "Kick", n) + archivo (txt (p.toRawUTF8()) + txt (" \xe2\x94\x82 ") + txt ("Raro\xe2\x95\x91" "e\xcc\x81 .prt_omn")) + archivo (txt (p.toRawUTF8()) + txt (" \xe2\x94\x82 ") + "Rock &#38; Roll -&#62; 9 &#34;Kick&#34; &#39;s &#60;.prt_omn"))
+                                  + dir ("Snares", varios (p, "Snare", n)) + dir ("Claps and Snaps", varios (p, "Clap", n))
+                                  + dir ("HiHats", varios (p, "Hat Closed", n) + varios (p, "Hat Open", n) + varios (p, "Hat Open to Closed", 1) + varios (p, "Hat", 1))
+                                  + dir ("Toms", varios (p, "Tom", n)) + dir ("Cymbals", varios (p, "Crash", n) + varios (p, "Ride", n))
+                                  + dir ("Pseudo Kits", varios (p, "Kit", n)));
+    };
+
+    // El indice de Uno pasa de los 256 KB que se leen por vuelta.
+    guardar ("Uno", bateria ("UN", 5) + dir ("Pads", dir ("Kicks", varios ("UN", "No soy kick", 3))) + archivo ("suelto.prt_omn")
+                        + dir ("Drums + Perc", dir ("Kicks", archivo ("mal.mlt_omn"))), 6000);
+    guardar ("Dos", bateria ("DO", 3) + dir ("Drums + Perc", dir ("Shakers", varios ("DO", "Shaker", 4)) + dir ("Percussion High", varios ("DO", "Conga", 4))), 0);
+    guardar ("Tres", dir ("Bass Sounds", dir ("Bass Sustain", varios ("TR", "Largo", 3)) + dir ("Bass 808", varios ("TR", "Ocho", 3)) + dir ("Bass BPM", varios ("TR", "Ritmo", 3)))
+                         + dir ("Hits + Bits", dir ("Zaps", varios ("TR", "Zap", 2))), 0);
+    for (int i = 1; i <= 5; ++i)
+        guardar ("Grande " + juce::String (i), dir ("Drums + Perc", dir ("Kicks", varios ("GR", "Kick", 120)) + dir ("Snares", varios ("GR", "Snare", 90)) + dir ("Toms", varios ("GR", "Tom", 2)))
+                             + dir ("Bass Sounds", dir ("Bass 808", varios ("GR", "Ocho", i == 1 ? 200 : 0))), 0);
+    fabrica.getChildFile ("Rota.db").replaceWithText ("<FileSystem><DIR name=\"Drums + Perc\"><DIR name=\"Kicks\"><FILE name=\"a.prt_omn\"");
+}
+
+// Que dice el archivo .midiLrn: orden (canal * 128 + nota) -> parte y sonido.
+struct Renglon { int parte; juce::String libreria, nombre; };
+
+std::map<int, Renglon> leerLista (const juce::File& archivo)
+{
+    std::map<int, Renglon> lista;
+    const auto texto = archivo.loadFileAsString();
+    const auto xml = juce::parseXML (texto.fromFirstOccurrenceOf ("<MIDIlearn2>", true, false));
+    revisar (texto.startsWith ("<?xml version=\"1.0\"") && ! texto.contains ("\r") && xml != nullptr, "el archivo de la lista no se lee");
+
+    if (xml == nullptr)
+        return lista;
+
+    int fijas = 0;
+
+    for (const auto* e : xml->getChildIterator())
+    {
+        if (! e->hasAttribute ("Patch"))
+        {
+            ++fijas;
+            continue;
+        }
+
+        const int canal = e->getIntAttribute ("Ch") + 1, nota = e->getIntAttribute ("ID");
+        revisar (canal >= 9 && canal <= 16 && nota >= 0 && nota < 128 && e->getIntAttribute ("Kind") == 144, "orden fuera de lugar");
+        revisar (lista.count (canal * 128 + nota) == 0, "dos sonidos con la misma orden");
+        lista[canal * 128 + nota] = { e->getIntAttribute ("PN"), e->getStringAttribute ("Lib"), e->getStringAttribute ("Patch") };
+    }
+
+    revisar (fijas == 24, "faltan las asignaciones de fabrica");
+    return lista;
+}
+
+void probarSonidos (const juce::File& carpeta)
+{
+    using motor::Tipo;
+    const auto omnisphere = carpeta.getChildFile ("omnisphere-de-prueba");
+    armarOmnisphere (omnisphere);
+    const auto archivo = sonidos::archivoDeLista (omnisphere);
+    juce::Random azar (21);
+
+    // El catalogo: cada sonido en su instrumento.
+    const auto catalogo = sonidos::leerCatalogo (omnisphere);
+    const auto cuenta = [&catalogo] (const juce::String& libreria, Tipo tipo)
+    {
+        return (int) std::count_if (catalogo.begin(), catalogo.end(), [&] (const auto& s) { return s.libreria == libreria && s.tipo == tipo; });
+    };
+    revisar (cuenta ("Uno", Tipo::kick) == 7 && cuenta ("Uno", Tipo::snare) == 5 && cuenta ("Uno", Tipo::clap) == 5 && cuenta ("Uno", Tipo::tom) == 5
+             && cuenta ("Uno", Tipo::crash) == 5 && cuenta ("Uno", Tipo::ride) == 5, "cuenta mal los instrumentos");
+    revisar (cuenta ("Uno", Tipo::hatCerrado) == 7 && cuenta ("Uno", Tipo::hatAbierto) == 5, "confunde los hats");
+    revisar (cuenta ("Dos", Tipo::shaker) == 4 && cuenta ("Dos", Tipo::percusion) == 4 && cuenta ("Tres", Tipo::bajo) == 6
+             && cuenta ("Tres", Tipo::efecto) == 2 && cuenta ("Rota", Tipo::kick) == 0, "cuenta mal percusion, bajos o efectos");
+    revisar (std::any_of (catalogo.begin(), catalogo.end(), [] (const auto& s) { return s.corto() == "Rock & Roll -> 9 \"Kick\" 's <"; }), "nombre con signos raros");
+
+    const auto primerBajo = std::find_if (catalogo.begin(), catalogo.end(), [] (const auto& s) { return s.libreria == "Tres" && s.tipo == Tipo::bajo; });
+    revisar (primerBajo != catalogo.end() && primerBajo->corto() == "Ocho 1", "los 808 van primero y en orden");
+
+    OchoProcessor ocho;
+    ocho.carpetaDeOmnisphere = omnisphere;
+    revisar (sonidos::libreriasCon (ocho.catalogo(), ocho.tiposDePistas()) == juce::StringArray ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Uno" }), "ofrece librerias que no sirven");
+    revisar (! ocho.tieneSonidos (0), "sin lista no hay sonidos");
+    revisar (ocho.hacerLista ({}).isNotEmpty() && ocho.hacerLista ({ "Tres" }).isNotEmpty() && ! archivo.existsAsFile(), "hizo una lista vacia");
+    revisar (ocho.hacerLista ({ "Dos", "Uno" }).isEmpty() && archivo.existsAsFile(), "no hizo la lista");
+
+    auto enArchivo = leerLista (archivo);
+    revisar ((int) enArchivo.size() == ocho.listaDeSonidos()->cuantos() && enArchivo.size() == 8 * 8 + 2 + 2 + 2 + 2, "la lista mide " + juce::String ((int) enArchivo.size()));
+    for (const auto& [orden, r] : enArchivo)
+        revisar (std::any_of (catalogo.begin(), catalogo.end(), [&r_ = r, &ocho] (const auto& s)
+                 { return s.nombre == r_.nombre && s.libreria == r_.libreria && s.tipo == ocho.tipoDePista (r_.parte); }), "un sonido en la parte equivocada");
+
+    // Corre el plugin en Stop o en Play y apunta lo que Omnisphere obedeceria.
+    Cabezal cabezal;
+    cabezal.tocando = false;
+    ocho.setPlayHead (&cabezal);
+    std::map<int, Renglon> obedece;     // parte -> sonido
+    std::vector<Evento> salen;
+    const auto correr = [&] (OchoProcessor& o, int bloques, int tamano)
+    {
+        obedece.clear();
+        salen.clear();
+        o.setPlayHead (&cabezal);
+        std::map<int, int> sonando;     // las ordenes pueden ir varias juntas por un canal
+        for (int b = 0; b < bloques; ++b)
+        {
+            juce::AudioBuffer<float> audio (2, tamano);
+            juce::MidiBuffer midi;
+            o.processBlock (audio, midi);
+            if (cabezal.tocando)
+                cabezal.ppq += tamano / porNegra;
+            for (const auto meta : midi)
+            {
+                const auto m = meta.getMessage();
+                salen.push_back ({ (juce::int64) b * tamano + meta.samplePosition, m.getChannel(), m.getNoteNumber(), m.getVelocity(), m.isNoteOn() });
+                auto& suena = sonando[m.getChannel() * 128 + (m.getChannel() >= 9 ? m.getNoteNumber() : 0)];
+                suena += m.isNoteOn() ? 1 : -1;
+                revisar (meta.samplePosition < tamano, "nota fuera del bloque");
+                revisar (suena == 0 || suena == 1, "ordenes o pruebas encimadas");
+                if (m.isNoteOn() && m.getChannel() >= 9)
+                {
+                    const auto r = enArchivo.find (m.getChannel() * 128 + m.getNoteNumber());
+                    revisar (r != enArchivo.end(), "mando una orden que no esta en la lista");
+                    if (r != enArchivo.end())
+                        obedece[r->second.parte] = r->second;
+                }
+            }
+        }
+        if (! cabezal.tocando)
+            for (const auto& s : sonando)
+                revisar (s.second == 0, "queda sonando algo en Stop");
+    };
+    const auto quedo = [&] (OchoProcessor& o, int pista)
+    {
+        const auto r = obedece.find (pista);
+        return r != obedece.end() && r->second.nombre == o.sonidoDePista (pista).nombre && r->second.libreria == o.sonidoDePista (pista).libreria;
+    };
+
+    ocho.prepareToPlay (hz, 512);
+    ocho.setRateAndBufferSizeDetails (hz, 512);
+
+    // Mientras no diga que ya abrio la lista en Omnisphere, no se manda nada.
+    revisar (ocho.faltaAbrirLista(), "no sabe que falta abrir la lista");
+    revisar (ocho.cambiarSonido (3, 1).contains ("Primero abre") && ocho.nuevosSonidos (azar).contains ("Primero abre"), "no avisa que falta abrir la lista");
+    correr (ocho, 100, 512);
+    revisar (salen.empty() && ocho.sonidoDePista (3).nombre.isEmpty() && ! ocho.hayDeshacer(), "manda ordenes sin la lista abierta");
+    ocho.yaAbrioLista();
+
+    // Las flechas, en Stop: una orden y luego el sonido, con cualquier tamano de bloque.
+    for (const int tamano : { 1, 37, 512, 2048 })
+    {
+        const auto mensaje = ocho.cambiarSonido (3, 1);
+        correr (ocho, 48000 / tamano, tamano);
+        revisar (obedece.size() == 1 && quedo (ocho, 3), "la flecha no cambia el sonido, bloque " + juce::String (tamano));
+        revisar (mensaje.contains (ocho.sonidoDePista (3).corto()), "no dice que sonido puso");
+        const auto prendidas = soloPrendidas (salen);
+        revisar (prendidas.size() == 2 && prendidas[1].canal == 4 && prendidas[1].nota == 60 && prendidas[1].muestra > hz * 0.3 && prendidas[1].muestra < hz * 0.4,
+                 "no se oye el sonido nuevo");
+        // Omnisphere no obedece una nota que se prende y se apaga en la misma muestra.
+        for (const auto& e : salen)
+            if (! e.prende && e.canal >= 9)
+                revisar (e.muestra - prendidas[0].muestra >= 1000, "la orden dura muy poco");
+    }
+
+    // Dan la vuelta completa y regresan.
+    {
+        std::set<juce::String> vistos;
+        const auto primero = ocho.sonidoDePista (0).nombre;
+        ocho.cambiarSonido (0, 1);
+        const auto inicio = ocho.sonidoDePista (0).nombre;
+        revisar (primero.isEmpty() && inicio.isNotEmpty(), "el primer clic no pone sonido");
+        for (int i = 0; i < 12; ++i)
+        {
+            vistos.insert (ocho.sonidoDePista (0).nombre);
+            ocho.cambiarSonido (0, 1);
+        }
+        revisar (vistos.size() == 12 && ocho.sonidoDePista (0).nombre == inicio, "la flecha no pasa por todos");
+        ocho.cambiarSonido (0, -1);
+        ocho.cambiarSonido (0, 1);
+        revisar (ocho.sonidoDePista (0).nombre == inicio, "ir y regresar no da el mismo");
+        correr (ocho, 100, 512);
+        revisar (quedo (ocho, 0), "muchos clics seguidos dejan otro sonido");
+    }
+
+    // En Play: la orden sale, no hay sonido de prueba y los golpes siguen igual.
+    {
+        ocho.patrones[0].escribir (1, 0, { true, 100, 100, motor::Redoble::ninguno });
+        cabezal = {};
+        ocho.cambiarSonido (1, 1);
+        correr (ocho, 180, 512);
+        const auto prendidas = soloPrendidas (salen);
+        revisar (quedo (ocho, 1) && prendidas.size() == 2 && prendidas[1].canal == 2 && prendidas[1].muestra == 0, "en Play cambia mal o suena de mas");
+        correr (ocho, 4, 512);      // ya sin golpes sonando
+        ocho.limpiarPatron();
+        cabezal.tocando = false;
+        correr (ocho, 4, 512);
+
+        // Darle Play mientras suena la prueba: se calla.
+        ocho.cambiarSonido (0, 1);
+        correr (ocho, 100, 512);
+        ocho.cambiarSonido (0, 1);
+        for (int b = 0; b < 40; ++b)
+        {
+            juce::AudioBuffer<float> audio (2, 512);
+            juce::MidiBuffer midi;
+            ocho.processBlock (audio, midi);
+        }
+        cabezal = {};
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        ocho.processBlock (audio, midi);
+        bool callo = false;
+        for (const auto meta : midi)
+            callo = callo || (meta.getMessage().isNoteOff() && meta.getMessage().getChannel() == 1);
+        revisar (callo, "al dar Play se queda sonando la prueba");
+        cabezal.tocando = false;
+        correr (ocho, 4, 512);
+    }
+
+    // Nuevos sonidos: cambia los abiertos y respeta los candados.
+    ocho.cerrarPista (2, true);
+    ocho.cerrarPista (5, true);
+    const auto mensaje = ocho.nuevosSonidos (azar);
+    revisar (! mensaje.contains ("Deshacer"), "promete regresar sonidos que no conoce");
+    correr (ocho, 100, 512);
+    revisar (obedece.size() == 6 && obedece.count (2) == 0 && obedece.count (5) == 0, "Nuevos sonidos no respeta los candados");
+    revisar (soloPrendidas (salen).size() == 6, "Nuevos sonidos hace ruido en Stop");
+    revisar (ocho.sonidoDePista (2).nombre.isEmpty(), "dice que cambio una pista cerrada");
+
+    std::set<juce::String> usadas;
+    for (int vez = 0; vez < 40; ++vez)
+    {
+        std::array<sonidos::Sonido, 8> antes;
+        for (int i = 0; i < 8; ++i)
+            antes[(size_t) i] = ocho.sonidoDePista (i);
+        revisar (ocho.nuevosSonidos (azar).contains ("Deshacer"), "no dice que hay Deshacer");
+        correr (ocho, 4, 512);
+        for (const int i : { 0, 1, 3, 4, 6, 7 })
+        {
+            // "Kick 1" esta en Uno y en Dos: cambiar de una a la otra tampoco vale.
+            revisar (quedo (ocho, i) && ocho.sonidoDePista (i).corto() != antes[(size_t) i].corto(), "Nuevos sonidos dejo el mismo en la pista " + juce::String (i + 1));
+            revisar (ocho.sonidoDePista (i).libreria == ocho.sonidoDePista (0).libreria, "Nuevos sonidos mezcla librerias");
+        }
+        usadas.insert (ocho.sonidoDePista (0).libreria);
+        if (vez % 4 == 0)
+        {
+            revisar (ocho.deshacer().isEmpty(), "Deshacer se queja sin razon");
+            correr (ocho, 4, 512);
+            for (const int i : { 0, 1, 3, 4, 6, 7 })
+                revisar (quedo (ocho, i) && ocho.sonidoDePista (i).es (antes[(size_t) i]), "Deshacer no regresa el sonido");
+        }
+    }
+
+    revisar (usadas.size() == 2, "Nuevos sonidos no usa todas las librerias");
+
+    // Con el candado puesto, las flechas si cambian: es a proposito.
+    ocho.cambiarSonido (2, 1);
+    correr (ocho, 100, 512);
+    revisar (quedo (ocho, 2), "la flecha no sirve con candado");
+
+    // Deshacer sonidos no toca los golpes, y deshacer golpes no toca los sonidos.
+    {
+        ocho.patrones[0].escribir (0, 0, { true, 80, 100, motor::Redoble::ninguno });
+        const auto sonido = ocho.sonidoDePista (0);
+        ocho.nuevosSonidos (azar);
+        ocho.patrones[0].escribir (0, 8, { true, 80, 100, motor::Redoble::ninguno });
+        ocho.deshacer();
+        revisar (ocho.patrones[0].leer (0, 8).prendido && ocho.sonidoDePista (0).es (sonido), "Deshacer sonidos toco los golpes");
+        ocho.limpiarPatron();
+        ocho.cambiarSonido (0, 1);
+        const auto nuevo = ocho.sonidoDePista (0);
+        ocho.deshacer();
+        revisar (ocho.patrones[0].leer (0, 8).prendido && ocho.sonidoDePista (0).es (nuevo), "Deshacer golpes toco los sonidos");
+        correr (ocho, 4, 512);
+    }
+
+    // Escoger una libreria: todo sale de ahi.
+    ocho.elegirLibreria ("Dos");
+    for (int vez = 0; vez < 20; ++vez)
+    {
+        ocho.nuevosSonidos (azar);
+        for (const int i : { 0, 1, 3, 4, 6, 7 })
+            revisar (ocho.sonidoDePista (i).libreria == "Dos", "sale de otra libreria");
+        ocho.cambiarSonido (0, vez % 2 == 0 ? 1 : -1);
+        revisar (ocho.sonidoDePista (0).libreria == "Dos", "la flecha se sale de la libreria");
+    }
+    correr (ocho, 4, 512);
+
+    for (int i = 0; i < 8; ++i)
+        ocho.cerrarPista (i, true);
+    revisar (ocho.nuevosSonidos (azar).contains ("candado"), "no avisa que todas estan cerradas");
+    correr (ocho, 4, 512);
+    revisar (salen.empty(), "con todo cerrado mando algo");
+
+    // Se guarda con el proyecto, igualito.
+    {
+        juce::MemoryBlock estado, otraVez;
+        ocho.getStateInformation (estado);
+        OchoProcessor copia;
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        copia.getStateInformation (otraVez);
+        revisar (estado == otraVez, "los sonidos no se guardan igual");
+        revisar (copia.libreriaElegida() == "Dos" && copia.listaDeSonidos()->texto() == ocho.listaDeSonidos()->texto(), "la lista no regresa igual");
+        copia.prepareToPlay (hz, 512);
+        copia.setRateAndBufferSizeDetails (hz, 512);
+        correr (copia, 100, 512);
+        revisar (salen.empty(), "abrir el proyecto manda ordenes");
+        copia.cambiarSonido (6, 1);
+        correr (copia, 100, 512);
+        revisar (quedo (copia, 6), "tras abrir el proyecto las flechas fallan");
+        copia.setPlayHead (nullptr);
+
+        // Un proyecto de antes, sin lista, la quita.
+        OchoProcessor viejo;
+        viejo.getStateInformation (estado);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (copia.listaDeSonidos()->cuantos() == 0 && copia.sonidoDePista (0).nombre.isEmpty() && ! copia.tieneSonidos (0), "queda la lista del proyecto anterior");
+    }
+
+    // Hacerla igual sirve con la que ya esta en Omnisphere; una distinta ocupa otros lugares.
+    {
+        const auto texto = archivo.loadFileAsString();
+        const auto anterior = ocho.listaDeSonidos();
+        ocho.hacerLista ({ "Dos", "Uno" });
+        revisar (archivo.loadFileAsString() == texto, "la misma lista cambio de lugares");
+        revisar (! ocho.faltaAbrirLista(), "pide abrir otra vez la misma lista");
+
+        // Con otra, ni Deshacer manda sonidos hasta que la abra; y lo recuerda el proyecto.
+        ocho.cerrarPista (0, false);
+        ocho.nuevosSonidos (azar);
+        const auto puesto = ocho.sonidoDePista (0);
+        ocho.hacerLista ({ "Uno" });
+        correr (ocho, 4, 512);
+        revisar (ocho.faltaAbrirLista() && ocho.deshacer().contains ("Primero abre") && ocho.hayDeshacer() && ocho.sonidoDePista (0).es (puesto), "Deshacer sin la lista abierta");
+        correr (ocho, 4, 512);
+        revisar (salen.empty(), "Deshacer manda ordenes sin la lista abierta");
+        juce::MemoryBlock estado;
+        OchoProcessor copia;
+        ocho.getStateInformation (estado);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (copia.faltaAbrirLista(), "al abrir el proyecto olvida que falta la lista");
+        ocho.yaAbrioLista();
+        ocho.getStateInformation (estado);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (! copia.faltaAbrirLista(), "al abrir el proyecto pide la lista otra vez");
+        const auto nueva = leerLista (archivo);
+        revisar (ocho.libreriaElegida().isEmpty(), "sigue escogida una libreria que ya no esta");
+        for (const auto& [orden, r] : nueva)
+            revisar (enArchivo.count (orden) == 0, "una orden nueva significa otra cosa en la lista vieja");
+        enArchivo = nueva;
+    }
+
+    // Mas de 1,024: caben parejo y sin repetir orden.
+    {
+        OchoProcessor grande;
+        grande.carpetaDeOmnisphere = omnisphere;
+        grande.ponerInstrumento (7, Tipo::bajo);
+        revisar (grande.hacerLista ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno" }).isEmpty(), "no hizo la lista grande");
+        const auto todo = leerLista (archivo);
+        const auto lista = grande.listaDeSonidos();
+        revisar ((int) todo.size() == lista->cuantos() && todo.size() <= 1024 && todo.size() > 1000, "lista grande de " + juce::String ((int) todo.size()));
+        revisar (lista->pistas[0].size() == 418 && lista->pistas[1].size() == 418 && lista->pistas[7].size() == 128 + 6 && lista->pistas[5].size() == 18, "reparte mal los lugares");
+        revisar (lista->pistas[0].front().libreria == "Dos" && lista->pistas[0].back().libreria == "Uno", "recorta de un solo lado");
+    }
+
+    // Cambiar el instrumento.
+    {
+        OchoProcessor o;
+        o.carpetaDeOmnisphere = omnisphere;
+        o.hacerLista ({ "Dos", "Tres" });
+        o.yaAbrioLista();
+        enArchivo = leerLista (archivo);
+        o.cambiarSonido (7, 1);
+        o.ponerInstrumento (7, Tipo::bajo);
+        revisar (o.nombreDePista (7) == "Bajo" && o.notaDePista (7) == 36 && ! o.tieneSonidos (7) && o.sonidoDePista (7).nombre.isEmpty(), "Ride a Bajo");
+        o.hacerLista ({ "Dos", "Tres" });
+        revisar (o.faltaAbrirLista(), "cambio la lista y no pide abrirla");
+        o.yaAbrioLista();
+        enArchivo = leerLista (archivo);
+        revisar (o.tieneSonidos (7), "la lista nueva no trae bajos");
+        o.prepareToPlay (hz, 512);
+        o.setRateAndBufferSizeDetails (hz, 512);
+        cabezal = {};
+        cabezal.tocando = false;
+        o.cambiarSonido (7, 1);
+        correr (o, 100, 512);
+        revisar (quedo (o, 7) && o.sonidoDePista (7).corto() == "Ocho 1" && soloPrendidas (salen).back().nota == 36, "el bajo no se prueba en su nota");
+        o.setPlayHead (nullptr);
+
+        // Dura un tiempo, o hasta su siguiente golpe.
+        poner (o, "dinamica8", 0.0f);
+        for (const int s : { 0, 2, 8 })
+            o.patrones[0].escribir (7, s, { true, 100, 100, motor::Redoble::ninguno });
+        std::vector<double> largos;
+        juce::int64 prendio = 0;
+        for (const auto& e : tocar (o, 7.9, 0.0, 480))
+        {
+            if (e.prende) prendio = e.muestra;
+            else          largos.push_back ((double) (e.muestra - prendio) / porNegra * 4.0);
+        }
+        revisar (largos.size() == 3 && std::abs (largos[0] - 2.0) < 0.01 && std::abs (largos[1] - 4.0) < 0.01 && std::abs (largos[2] - 4.0) < 0.01, "el bajo dura mal");
+
+        // Ningun genero trae bajo: sus golpes se quedan, tambien si el patron crece.
+        o.patrones[0].numPasos = 16;
+        o.cargarGenero (o.nombresDeGeneros().indexOf ("Trap"));
+        const auto intacto = [&] (const juce::String& que)
+        {
+            for (int s = 0; s < 32; ++s)
+                revisar (o.patrones[0].leer (7, s).prendido == (s % 16 == 0 || s % 16 == 2 || s % 16 == 8), que + " cambio el bajo");
+        };
+        intacto ("El genero");
+        for (int vez = 0; vez < 10; ++vez)
+            o.nuevoRitmo (azar);
+        intacto ("Nuevo ritmo");
+
+        o.ponerInstrumento (7, Tipo::ride);
+        revisar (o.notaDePista (7) == 60 && o.nombreDePista (7) == "Ride", "Bajo a Ride");
+        o.cambiarNota (7, 48);
+        o.ponerInstrumento (7, Tipo::bajo);
+        revisar (o.notaDePista (7) == 48, "cambio una nota escogida a mano");
+
+        // Todos los instrumentos se guardan y regresan.
+        for (int t = 0; t < OchoProcessor::nombresDeTipos().size(); ++t)
+        {
+            o.ponerInstrumento (0, (Tipo) t);
+            juce::MemoryBlock estado;
+            o.getStateInformation (estado);
+            OchoProcessor copia;
+            copia.setStateInformation (estado.getData(), (int) estado.getSize());
+            revisar (copia.tipoDePista (0) == (Tipo) t && copia.nombreDePista (0) == OchoProcessor::nombresDeTipos()[t], "un instrumento no se guarda");
+        }
+    }
+
+    // La ventana.
+    {
+        OchoProcessor o;
+        o.carpetaDeOmnisphere = omnisphere;
+        const std::unique_ptr<juce::AudioProcessorEditor> ventana (o.createEditor());
+        const auto boton = [&] (const juce::String& cual) { return dynamic_cast<juce::Button*> (buscarPorID (*ventana, cual)); };
+        auto *despues = boton ("despues1"), *antes = boton ("antes1"), *nuevos = (juce::Button*) buscarBoton (*ventana, "Nuevos sonidos");
+        revisar (despues != nullptr && antes != nullptr && nuevos != nullptr && boton ("dibujo8") != nullptr, "faltan botones de sonido");
+        if (despues == nullptr || antes == nullptr || nuevos == nullptr)
+            return;
+
+        // Sin lista, la flecha ensena como hacerla.
+        despues->onClick();
+        auto* hacer = buscarBoton (*ventana, "Hacer la lista");
+        revisar (hacer != nullptr && hacer->isShowing() == ventana->isShowing() && hacer->getParentComponent()->isVisible() && ! hacer->isEnabled(), "no abre el panel de librerias");
+        if (hacer == nullptr)
+            return;
+        for (auto* hijo : hacer->getParentComponent()->getChildren())
+            if (hijo->getName() == "Uno" || hijo->getName() == "Dos")
+                dynamic_cast<juce::Button*> (hijo)->setToggleState (true, juce::sendNotificationSync);
+        revisar (hacer->isEnabled(), "no deja hacer la lista");
+        hacer->onClick();
+        revisar (o.listaDeSonidos()->librerias == juce::StringArray ({ "Dos", "Uno" }) && hacer->getButtonText() == txt ("Ya la abr\xc3\xad"), "el panel no hace la lista");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("librerias.png"));
+
+        // Si lo cierra sin abrirla en Omnisphere, la flecha y el boton regresan a los pasos.
+        auto* panel = hacer->getParentComponent();
+        for (auto* otro : { despues, nuevos })
+        {
+            buscarBoton (*panel, "Cerrar")->onClick();
+            revisar (! panel->isVisible(), "el panel no se cierra");
+            otro->onClick();
+            revisar (panel->isVisible() && hacer->getButtonText() == txt ("Ya la abr\xc3\xad") && o.sonidoDePista (0).nombre.isEmpty(), "no regresa a los pasos");
+        }
+        juce::Thread::sleep (100);
+        juce::Timer::callPendingTimersSynchronously();
+        revisar (buscarBoton (*ventana, "Sonidos: falta abrir la lista") != nullptr, "el boton Sonidos no dice que falta abrir la lista");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("falta-abrir.png"));
+        // FL cierra la ventana al ir a Omnisphere: al volver sigue en los pasos.
+        const auto enLosPasos = [&o]
+        {
+            const std::unique_ptr<juce::AudioProcessorEditor> otra (o.createEditor());
+            const auto* listo = buscarBoton (*otra, txt ("Ya la abr\xc3\xad"));
+            return listo != nullptr && listo->getParentComponent()->isVisible();
+        };
+        revisar (enLosPasos(), "al volver de Omnisphere no salen los pasos");
+        hacer->onClick();
+        revisar (! panel->isVisible() && ! o.faltaAbrirLista(), "Ya la abri no cierra el panel");
+        revisar (! enLosPasos(), "los pasos salen aunque ya la abrio");
+        despues->onClick();
+        const auto uno = o.sonidoDePista (0).nombre;
+        despues->onClick();
+        antes->onClick();
+        revisar (uno.isNotEmpty() && o.sonidoDePista (0).nombre == uno, "las flechas de la ventana");
+        nuevos->onClick();
+        revisar (o.sonidoDePista (6).nombre.isNotEmpty(), "el boton Nuevos sonidos");
+        o.ponerInstrumento (5, Tipo::shaker);
+        o.ponerInstrumento (6, Tipo::percusion);
+        o.ponerInstrumento (7, Tipo::bajo);
+        o.hacerLista ({ "Dos", "Tres" });
+        o.yaAbrioLista();
+        o.nuevosSonidos (azar);
+        foto (o, carpeta.getChildFile ("sonidos.png"));
+    }
+
+    omnisphere.deleteRecursively();
+}
+
+// Todos los dibujos, para verlos de cerca.
+void fotoDeDibujos (const juce::File& archivo)
+{
+    const auto& nombres = OchoProcessor::nombresDeTipos();
+    juce::Image imagen (juce::Image::ARGB, 1050, 330, true, juce::SoftwareImageType());
+    juce::Graphics g (imagen);
+    g.fillAll (juce::Colour (0xff15161c));
+    for (int i = 0; i < nombres.size(); ++i)
+    {
+        const juce::Rectangle<float> lugar ((float) (i % 7) * 150.0f, (float) (i / 7) * 165.0f, 150.0f, 165.0f);
+        dibujos::pintar (g, (motor::Tipo) i, lugar.withHeight (110.0f).reduced (8.0f), juce::Colour::fromHSV ((float) i / 13.0f, 0.55f, 1.0f, 1.0f));
+        dibujos::pintar (g, (motor::Tipo) i, lugar.withTop (lugar.getY() + 108.0f).withHeight (25.0f), juce::Colour::fromHSV ((float) i / 13.0f, 0.55f, 1.0f, 1.0f));
+        g.setColour (juce::Colours::white);
+        g.drawText (nombres[i], lugar.withTop (lugar.getBottom() - 28.0f), juce::Justification::centred);
+    }
+    guardarFoto (imagen, archivo);
+}
+
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -771,6 +1326,10 @@ int main (int argc, char* argv[])
 
     std::cout << "Candado por pista" << std::endl;
     probarCandado (carpeta.getChildFile ("candado.png"));
+
+    std::cout << "Sonidos de Omnisphere e instrumentos" << std::endl;
+    fotoDeDibujos (carpeta.getChildFile ("dibujos.png"));
+    probarSonidos (carpeta);
 
     std::cout << "Clics en la cuadricula" << std::endl;
     probarClics (carpeta.getChildFile ("panel.png"));

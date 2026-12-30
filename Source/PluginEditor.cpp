@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Dibujos.h"
 
 #include <functional>
 
@@ -7,8 +8,15 @@ using motor::numPistas;
 
 namespace
 {
-constexpr int ancho = 1200, alto = 590;
-constexpr int rejillaX = 176, rejillaY = 104, rejillaAncho = 812, filaAlto = 53;
+constexpr int ancho = 1312, alto = 606;
+constexpr int rejillaX = 288, rejillaY = 104, rejillaAncho = 812, filaAlto = 53;
+constexpr int pieY = rejillaY + motor::numPistas * filaAlto;       // donde acaban las pistas
+
+// En el orden en que se ofrecen.
+constexpr motor::Tipo instrumentos[] = { motor::Tipo::kick, motor::Tipo::snare, motor::Tipo::clap, motor::Tipo::hatCerrado,
+                                         motor::Tipo::hatAbierto, motor::Tipo::tom, motor::Tipo::crash, motor::Tipo::ride,
+                                         motor::Tipo::shaker, motor::Tipo::percusion, motor::Tipo::bajo, motor::Tipo::efecto,
+                                         motor::Tipo::otro };
 
 namespace color
 {
@@ -148,6 +156,70 @@ struct BotonCandado final : juce::Button
         g.strokePath (arco, juce::PathStrokeType (1.8f));
         g.fillRoundedRectangle (x - 6.0f, y - 3.5f, 12.0f, 9.0f, 2.0f);
     }
+};
+
+// El dibujo del instrumento de la pista.
+struct BotonDeDibujo final : juce::Button
+{
+    BotonDeDibujo() : juce::Button ("instrumento") {}
+
+    void paintButton (juce::Graphics& g, bool encima, bool) override
+    {
+        const auto area = getLocalBounds().toFloat();
+        g.setColour (encima ? color::huecoClaro : color::hueco);
+        g.fillRoundedRectangle (area, 7.0f);
+        dibujos::pintar (g, tipo, area.reduced (5.0f), tono.brighter (encima ? 0.3f : 0.0f));
+    }
+
+    motor::Tipo tipo = motor::Tipo::otro;
+    Colour tono;
+};
+
+// El sonido que suena en la pista, en chiquito.
+struct BotonDeSonido final : juce::Button
+{
+    BotonDeSonido() : juce::Button ("sonido") {}
+
+    void paintButton (juce::Graphics& g, bool encima, bool) override
+    {
+        g.setColour (encima ? color::texto : color::tenue);
+        g.setFont (letra (12.0f));
+        g.drawText (texto, getLocalBounds(), juce::Justification::centredLeft);
+    }
+
+    void poner (const juce::String& nuevo)
+    {
+        if (texto != nuevo)
+        {
+            texto = nuevo;
+            repaint();
+        }
+    }
+
+    juce::String texto;
+};
+
+struct BotonDeFlecha final : juce::Button
+{
+    explicit BotonDeFlecha (bool haciaAdelante) : juce::Button ("flecha"), adelante (haciaAdelante) {}
+
+    void paintButton (juce::Graphics& g, bool encima, bool abajo) override
+    {
+        const auto area = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (abajo ? color::acento : encima ? color::huecoClaro : color::hueco);
+        g.fillRoundedRectangle (area, 5.0f);
+
+        const auto c = area.getCentre();
+        const float lado = adelante ? 1.0f : -1.0f;
+        juce::Path punta;
+        punta.startNewSubPath (c.x - 2.2f * lado, c.y - 4.5f);
+        punta.lineTo (c.x + 2.4f * lado, c.y);
+        punta.lineTo (c.x - 2.2f * lado, c.y + 4.5f);
+        g.setColour (abajo ? color::fondo : color::texto);
+        g.strokePath (punta, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    const bool adelante;
 };
 
 // Botón que además avisa del clic derecho.
@@ -329,6 +401,165 @@ private:
 
     juce::TextEditor nombre;
     juce::TextButton guardar, cancelar;
+};
+
+//==============================================================================
+// Escoger librerías de Omnisphere y los pasos para cargarle la lista.
+class PanelDeLibrerias final : public juce::Component
+{
+public:
+    explicit PanelDeLibrerias (OchoProcessor& o) : ocho (o)
+    {
+        cerrar.setButtonText ("Cerrar");
+        cerrar.onClick = [this] { setVisible (false); };
+        hacer.setColour (juce::TextButton::buttonColourId, color::acento);
+        hacer.setColour (juce::TextButton::textColourOffId, color::fondo);
+        hacer.onClick = [this] { hacerLista(); };
+        addAndMakeVisible (cerrar);
+        addAndMakeVisible (hacer);
+    }
+
+    std::function<void()> alTerminar;
+
+    void abrir (const juce::String& motivo = {})
+    {
+        const auto tipos = ocho.tiposDePistas();
+        ponerHecha (ocho.faltaAbrirLista() && ocho.listaDeSonidos()->tipos == tipos);
+        aviso = lista ? txt ("Falta abrir tu lista en Omnisphere. Sigue los pasos y pica Ya la abrí.") : motivo;
+        const auto cargadas = ocho.listaDeSonidos()->librerias;
+        librerias.clear();
+
+        for (const auto& nombre : sonidos::libreriasCon (ocho.catalogo(), tipos))
+        {
+            auto* boton = librerias.add (new juce::TextButton());
+            boton->setName (nombre);
+            boton->setButtonText (nombre + "  " + juce::String (sonidos::armarLista (ocho.catalogo(), { nombre }, tipos, {}).cuantos()));
+            boton->setClickingTogglesState (true);
+            boton->setToggleState (cargadas.contains (nombre), juce::dontSendNotification);
+            boton->onClick = [this]
+            {
+                if (lista)
+                    aviso.clear();
+
+                ponerHecha (false);
+                contar();
+            };
+            addAndMakeVisible (boton);
+        }
+
+        const int filas = (librerias.size() + columnas - 1) / columnas;
+        setSize (columnas * (botonAncho + 8) + 32, 74 + filas * 34 + 210);
+        contar();
+        setVisible (true);
+        toFront (false);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (color::panel);
+        g.fillRoundedRectangle (area, 10.0f);
+        g.setColour (color::acento);
+        g.drawRoundedRectangle (area, 10.0f, 1.5f);
+
+        const int w = getWidth() - 40;
+        int y = 10;
+        const auto linea = [&] (const juce::String& t, Colour tono, float tamano, bool negrita, int h)
+        {
+            g.setColour (tono);
+            g.setFont (letra (tamano, negrita));
+            g.drawText (t, 20, y, w, h, juce::Justification::centredLeft);
+            y += h;
+        };
+
+        linea ("Sonidos de Omnisphere", color::acento, 16.0f, true, 26);
+
+        if (librerias.isEmpty())
+        {
+            linea (txt ("No aparecen las librerías de Omnisphere en:"), color::texto, 14.0f, false, 24);
+            linea (ocho.carpetaDeOmnisphere.getFullPathName(), color::tenue, 13.0f, false, 24);
+            return;
+        }
+
+        linea (aviso.isNotEmpty() ? aviso : txt ("Escoge las librerías que quieras usar. Entre menos, más rápido abre tu proyecto."),
+               aviso.isNotEmpty() ? color::texto : color::tenue, 14.0f, false, 24);
+        y = getHeight() - 202;
+        linea (cuenta, color::texto, 14.0f, true, 26);
+        linea (lista ? txt ("Lista hecha. Ahora, en Omnisphere:") : txt ("Después, en Omnisphere (una vez por proyecto):"),
+               lista ? color::acento : color::tenue, 14.0f, lista, 24);
+        const auto tono = lista ? color::texto : color::tenue;
+        linea (txt ("1.  Clic derecho en una parte vacía de su ventana."), tono, 14.0f, false, 21);
+        linea ("2.  MIDI Learn and Automation  >  Load Template.", tono, 14.0f, false, 21);
+        linea ("3.  Abre \"Ultimate Omni Drum Design\".", tono, 14.0f, false, 21);
+        y += 3;
+        linea (txt ("Abrirla reemplaza las asignaciones MIDI de ese Omnisphere."), color::tenue, 12.0f, false, 17);
+        linea (txt ("El plugin no conoce los sonidos que ya traes: ciérrales el candado a los que quieras conservar."), color::tenue, 12.0f, false, 17);
+    }
+
+    void resized() override
+    {
+        for (int i = 0; i < librerias.size(); ++i)
+            librerias[i]->setBounds (20 + i % columnas * (botonAncho + 8), 66 + i / columnas * 34, botonAncho, 28);
+
+        cerrar.setBounds (getWidth() - 20 - 130 - 8 - 84, getHeight() - 42, 84, 28);
+        hacer.setBounds (getWidth() - 20 - 130, getHeight() - 42, 130, 28);
+    }
+
+private:
+    static constexpr int columnas = 3, botonAncho = 220;
+
+    juce::StringArray escogidas() const
+    {
+        juce::StringArray nombres;
+        for (const auto* boton : librerias)
+            if (boton->getToggleState())
+                nombres.add (boton->getName());
+        return nombres;
+    }
+
+    void contar()
+    {
+        const auto cuales = escogidas();
+        const auto nueva = sonidos::armarLista (ocho.catalogo(), cuales, ocho.tiposDePistas(), {});
+        cuenta = cuales.isEmpty() ? txt ("Ninguna escogida.")
+                                  : juce::String (nueva.cuantos()) + txt (" sonidos. Al abrir tu proyecto, FL se detiene unos ")
+                                      + juce::String (nueva.pausa(), 1) + " segundos.";
+        hacer.setEnabled (! cuales.isEmpty());
+        hacer.setAlpha (cuales.isEmpty() ? 0.4f : 1.0f);
+        resized();
+        repaint();
+    }
+
+    void ponerHecha (bool hecha)
+    {
+        lista = hecha;
+        hacer.setButtonText (hecha ? txt ("Ya la abrí") : juce::String ("Hacer la lista"));
+    }
+
+    void hacerLista()
+    {
+        if (lista)
+        {
+            ocho.yaAbrioLista();
+            setVisible (false);
+            alTerminar();
+            return;
+        }
+
+        const auto error = ocho.hacerLista (escogidas());
+        ponerHecha (error.isEmpty());
+
+        if (! lista)
+            cuenta = error;
+
+        repaint();
+    }
+
+    OchoProcessor& ocho;
+    juce::OwnedArray<juce::TextButton> librerias;
+    juce::TextButton cerrar, hacer;
+    juce::String aviso, cuenta;
+    bool lista = false;
 };
 
 //==============================================================================
@@ -532,7 +763,7 @@ class Interfaz final : public juce::Component,
 
 public:
     explicit Interfaz (OchoProcessor& o)
-        : ocho (o), cuadricula (o), panel (o),
+        : ocho (o), cuadricula (o), panel (o), panelDeLibrerias (o),
           enlacePatron (*o.parametros.getParameter ("patron"), [this] (float) { dejarDeSeguir(); }),
           enlaceModo (*o.parametros.getParameter ("modo"), [this] (float) { dejarDeSeguir(); })
     {
@@ -601,8 +832,7 @@ public:
         deshacer.onClick = [this]
         {
             panel.setVisible (false);
-            ocho.deshacer();
-            mensaje.clear();        // hablaba de lo que se acaba de quitar
+            decir (ocho.deshacer());    // quita el mensaje de lo que se acaba de regresar
             ponerAlDia();
         };
         addAndMakeVisible (deshacer);
@@ -611,6 +841,23 @@ public:
         biblioteca.setTooltip (txt ("Guarda este patrón o carga uno que ya guardaste"));
         biblioteca.onClick = [this] { menuDeBiblioteca(); };
         addAndMakeVisible (biblioteca);
+
+        librerias.setTooltip (txt ("De qué librería de Omnisphere salen los sonidos"));
+        librerias.onClick = [this] { menuDeLibrerias(); };
+        addAndMakeVisible (librerias);
+
+        otrosSonidos.setButtonText ("Nuevos sonidos");
+        otrosSonidos.setTooltip (txt ("Le cambia el sonido a las pistas sin candado, todos de una misma librería"));
+        otrosSonidos.setColour (juce::TextButton::buttonColourId, Colour { 0xff7c5cff });
+        otrosSonidos.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        otrosSonidos.onClick = [this]
+        {
+            if (ocho.listaDeSonidos()->cuantos() == 0 || ocho.faltaAbrirLista())
+                abrirLibrerias();
+            else
+                decir (ocho.nuevosSonidos (juce::Random::getSystemRandom()));
+        };
+        addAndMakeVisible (otrosSonidos);
 
         perilla (humano, "humano", enlaceHumano, color::acento);
         humano.setTooltip (txt ("Mueve un poco el tiempo y la fuerza de cada golpe"));
@@ -638,13 +885,32 @@ public:
             auto& fila = filas[(size_t) i];
             fila.nombre.setFont (letra (15.0f, true));
             fila.nombre.setEditable (false, true, false);
-            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: tipo y nota"));
+            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: instrumento y nota"));
             fila.nombre.onTextChange = [this, i] { ocho.cambiarNombre (i, filas[(size_t) i].nombre.getText()); };
             fila.nombre.alClicDerecho = [this, i] { menuDePista (i); };
             addAndMakeVisible (fila.nombre);
 
+            fila.dibujo.tono = color::pistas[i];
+            fila.dibujo.setComponentID ("dibujo" + juce::String (i + 1));
+            fila.dibujo.setTooltip (txt ("Cambiar el instrumento de la pista"));
+            fila.dibujo.onClick = [this, i] { menuDeInstrumentos (i); };
+            addAndMakeVisible (fila.dibujo);
+
+            fila.sonido.onClick = [this, i] { menuDeSonidos (i); };
+            addAndMakeVisible (fila.sonido);
+
+            fila.antes.setComponentID ("antes" + juce::String (i + 1));
+            fila.antes.setTooltip ("Sonido anterior");
+            fila.antes.onClick = [this, i] { cambiarSonido (i, -1); };
+            addAndMakeVisible (fila.antes);
+
+            fila.despues.setComponentID ("despues" + juce::String (i + 1));
+            fila.despues.setTooltip ("Sonido siguiente");
+            fila.despues.onClick = [this, i] { cambiarSonido (i, 1); };
+            addAndMakeVisible (fila.despues);
+
             fila.candado.setComponentID ("candado" + juce::String (i + 1));
-            fila.candado.setTooltip (txt ("Candado: Nuevo ritmo y el género no tocan esta pista"));
+            fila.candado.setTooltip (txt ("Candado: Nuevo ritmo, el género y Nuevos sonidos no tocan esta pista"));
             fila.candado.onClick = [this, i] { ocho.cerrarPista (i, filas[(size_t) i].candado.getToggleState()); };
             addAndMakeVisible (fila.candado);
 
@@ -664,7 +930,7 @@ public:
             addAndMakeVisible (fila.dinamica);
         }
 
-        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); };
+        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); };
         cuadricula.alClicDerecho = [this] (int pista, int paso, juce::Rectangle<int> celda)
         {
             celda += cuadricula.getPosition();
@@ -676,11 +942,17 @@ public:
         addAndMakeVisible (cuadricula);
         addChildComponent (panel);
         addChildComponent (guardarPatron);
+        addChildComponent (panelDeLibrerias);
+        panelDeLibrerias.alTerminar = [this] { decir (txt ("Listo. Prueba sonidos con las flechas de cada pista o con Nuevos sonidos.")); };
         guardarPatron.alGuardar = [this] (const juce::String& nombre) { decir (ocho.guardarEnBiblioteca (nombre)); };
 
         setSize (ancho, alto);
         ponerAlDia();
         startTimerHz (30);
+
+        // FL cierra esta ventana al abrir la de Omnisphere: al volver, que siga en los pasos.
+        if (ocho.faltaAbrirLista())
+            abrirLibrerias();
     }
 
     ~Interfaz() override
@@ -712,13 +984,13 @@ public:
 
         g.setColour (color::tenue);
         g.setFont (letra (11.0f, true));
-        titulo (g, txt ("PATRÓN"), 146, 316);
-        titulo (g, "COMPASES", 480, 108);
-        titulo (g, txt ("GÉNERO"), 606, 116);
-        titulo (g, "HUMANO", 908, 70);
-        titulo (g, "MODO", 1000, 184);
-        g.drawText ("SWING", 996, 82, 60, 18, juce::Justification::centred);
-        g.drawText (txt ("DINÁMICA"), 1066, 82, 118, 18, juce::Justification::centred);
+        titulo (g, txt ("PATRÓN"), 160, 316);
+        titulo (g, "COMPASES", 512, 108);
+        titulo (g, txt ("GÉNERO"), 656, 116);
+        titulo (g, "HUMANO", 1000, 70);
+        titulo (g, "MODO", 1112, 184);
+        g.drawText ("SWING", 1108, 82, 60, 18, juce::Justification::centred);
+        g.drawText (txt ("DINÁMICA"), 1178, 82, 118, 18, juce::Justification::centred);
 
         const int visibles = cuadricula.pasosVisibles();
         const float w = (float) rejillaAncho / (float) visibles;
@@ -742,29 +1014,31 @@ public:
 
         g.setColour (mensaje.isEmpty() ? color::tenue : color::acento);
         g.setFont (letra (14.0f));
-        g.drawText (mensaje.isEmpty() ? txt ("Clic: prende o apaga.   Arrastrar: pinta.   Rueda: fuerza.   Clic derecho: fuerza, probabilidad y redoble.")
+        g.drawText (mensaje.isEmpty() ? txt ("Clic: prende o apaga.   Arrastrar: pinta.   Rueda: fuerza.   Clic derecho: fuerza, probabilidad y redoble.   Clic en el dibujo: cambia el instrumento.")
                                       : mensaje,
-                    18, rejillaY + numPistas * filaAlto + 12, 772, 30, juce::Justification::centredLeft);
+                    18, pieY + 46, ancho - 36, 24, juce::Justification::centredLeft);
     }
 
     void resized() override
     {
         for (int i = 0; i < OchoProcessor::numPatrones; ++i)
-            patrones[(size_t) i].setBounds (146 + i * 40, 26, 36, 34);
+            patrones[(size_t) i].setBounds (160 + i * 40, 26, 36, 34);
 
         for (int i = 0; i < 3; ++i)
-            compases[(size_t) i].setBounds (480 + i * 37, 26, 34, 34);
+            compases[(size_t) i].setBounds (512 + i * 37, 26, 34, 34);
 
-        genero.setBounds (606, 26, 116, 34);
-        nuevo.setBounds (730, 26, 108, 34);
-        fill.setBounds (846, 26, 62, 34);
-        humano.setBounds (920, 22, 46, 46);
-        biblioteca.setBounds (806, rejillaY + numPistas * filaAlto + 12, 118, 30);
-        guardarPatron.setTopLeftPosition (806 + 118 - guardarPatron.getWidth(), rejillaY + numPistas * filaAlto + 6 - guardarPatron.getHeight());
-        deshacer.setBounds (936, rejillaY + numPistas * filaAlto + 12, 118, 30);
-        borrar.setBounds (1066, rejillaY + numPistas * filaAlto + 12, 118, 30);
-        modo[0].setBounds (1000, 26, 88, 34);
-        modo[1].setBounds (1094, 26, 90, 34);
+        genero.setBounds (656, 26, 116, 34);
+        nuevo.setBounds (780, 26, 116, 34);
+        fill.setBounds (912, 26, 66, 34);
+        humano.setBounds (1012, 22, 46, 46);
+        librerias.setBounds (12, pieY + 10, 256, 30);
+        otrosSonidos.setBounds (276, pieY + 10, 132, 30);
+        biblioteca.setBounds (918, pieY + 10, 118, 30);
+        guardarPatron.setTopLeftPosition (918 + 118 - guardarPatron.getWidth(), pieY + 4 - guardarPatron.getHeight());
+        deshacer.setBounds (1048, pieY + 10, 118, 30);
+        borrar.setBounds (1178, pieY + 10, 118, 30);
+        modo[0].setBounds (1112, 26, 88, 34);
+        modo[1].setBounds (1206, 26, 90, 34);
         paginas[0].setBounds (24, 80, 62, 22);
         paginas[1].setBounds (92, 80, 62, 22);
 
@@ -772,11 +1046,15 @@ public:
         {
             auto& fila = filas[(size_t) i];
             const int y = rejillaY + i * filaAlto;
-            fila.nombre.setBounds (22, y + 12, 92, 29);
-            fila.candado.setBounds (114, y + 14, 24, 25);
-            fila.mute.setBounds (138, y + 14, 28, 25);
-            fila.swing.setBounds (1004, y + 5, 43, 43);
-            fila.dinamica.setBounds (1066, y + 13, 118, 27);
+            fila.dibujo.setBounds (23, y + 9, 35, 35);
+            acomodarNombre (i);
+            fila.sonido.setBounds (65, y + 28, 113, 17);
+            fila.antes.setBounds (181, y + 14, 19, 25);
+            fila.despues.setBounds (202, y + 14, 19, 25);
+            fila.candado.setBounds (225, y + 14, 24, 25);
+            fila.mute.setBounds (250, y + 14, 28, 25);
+            fila.swing.setBounds (1116, y + 5, 43, 43);
+            fila.dinamica.setBounds (1178, y + 13, 118, 27);
         }
 
         cuadricula.setBounds (rejillaX, rejillaY, rejillaAncho, numPistas * filaAlto);
@@ -786,6 +1064,9 @@ private:
     struct Fila
     {
         NombreDePista nombre;
+        BotonDeDibujo dibujo;
+        BotonDeSonido sonido;
+        BotonDeFlecha antes { false }, despues { true };
         BotonCandado candado;
         juce::TextButton mute;
         juce::Slider swing;
@@ -794,6 +1075,13 @@ private:
         std::unique_ptr<Estado::SliderAttachment> enlaceSwing;
         std::unique_ptr<Estado::ComboBoxAttachment> enlaceDinamica;
     };
+
+    // Sin sonido que decir abajo, el nombre va al centro de su fila.
+    void acomodarNombre (int pista)
+    {
+        auto& fila = filas[(size_t) pista];
+        fila.nombre.setBounds (60, rejillaY + pista * filaAlto + (fila.sonido.texto.isEmpty() ? 14 : 6), 118, 24);
+    }
 
     static void titulo (juce::Graphics& g, const juce::String& t, int x, int w)
     {
@@ -917,6 +1205,12 @@ private:
 
         const int numGenero = ocho.numGeneroElegido();
         genero.setButtonText (numGenero < 0 ? juce::String ("Cualquiera") : ocho.nombresDeGeneros()[numGenero]);
+        const auto lista = ocho.listaDeSonidos();
+        const auto deLibreria = ocho.libreriaElegida();
+        librerias.setButtonText ("Sonidos: " + (lista->cuantos() == 0 ? txt ("escoge librerías")
+                                                : ocho.faltaAbrirLista() ? txt ("falta abrir la lista")
+                                                : deLibreria.isNotEmpty() ? deLibreria
+                                                : lista->librerias.size() == 1 ? lista->librerias[0] : txt ("todas tus librerías")));
         deshacer.setEnabled (ocho.hayDeshacer());
         deshacer.setAlpha (ocho.hayDeshacer() ? 1.0f : 0.4f);
 
@@ -924,6 +1218,15 @@ private:
         {
             auto& fila = filas[(size_t) i];
             fila.candado.setToggleState (ocho.pistaCerrada (i), juce::dontSendNotification);
+            fila.dibujo.tipo = ocho.tipoDePista (i);
+
+            const auto sonido = ocho.sonidoDePista (i);
+            const bool tiene = ocho.tieneSonidos (i);
+            fila.sonido.poner (sonido.nombre.isNotEmpty() ? sonido.corto() : tiene ? txt ("Escoger sonido") : juce::String());
+            acomodarNombre (i);
+            fila.sonido.setTooltip (sonido.nombre.isNotEmpty() ? sonido.corto() + " (" + sonido.libreria + ")" : juce::String());
+            fila.antes.setAlpha (tiene ? 1.0f : 0.45f);
+            fila.despues.setAlpha (tiene ? 1.0f : 0.45f);
 
             if (! fila.nombre.isBeingEdited())
                 fila.nombre.setText (ocho.nombreDePista (i), juce::dontSendNotification);
@@ -1029,23 +1332,20 @@ private:
             if (opcion == 1)      ocho.copiarPatron();
             else if (opcion == 2) ocho.pegarPatron();
             else if (opcion == 3) ocho.limpiarPatron();
-            else                  { ocho.deshacer(); mensaje.clear(); }
+            else                  decir (ocho.deshacer());
         });
     }
 
     void menuDePista (int pista)
     {
         juce::PopupMenu menu, tipos, notas;
-        const auto& nombres = OchoProcessor::nombresDeTipos();
-
-        for (int i = 0; i < nombres.size(); ++i)
-            tipos.addItem (i + 1, nombres[i], true, i == (int) ocho.tipoDePista (pista));
+        ponerInstrumentos (tipos, pista);
 
         // FL le dice C5 a la nota 60.
-        for (int nota = 36; nota <= 84; ++nota)
+        for (int nota = 24; nota <= 84; ++nota)
             notas.addItem (200 + nota, juce::MidiMessage::getMidiNoteName (nota, true, true, 5), true, nota == ocho.notaDePista (pista));
 
-        menu.addSubMenu ("Tipo de sonido", tipos);
+        menu.addSubMenu ("Instrumento", tipos);
         menu.addSubMenu ("Nota que manda", notas);
         menu.addItem (100, "Cambiar nombre");
         mostrar (menu, filas[(size_t) pista].nombre, [this, pista] (int opcion)
@@ -1060,10 +1360,141 @@ private:
             }
             else
             {
-                ocho.cambiarTipo (pista, (motor::Tipo) (opcion - 1));
-                ocho.cambiarNombre (pista, OchoProcessor::nombresDeTipos()[opcion - 1]);
+                cambiarInstrumento (pista, (motor::Tipo) (opcion - 1));
             }
         });
+    }
+
+    void ponerInstrumentos (juce::PopupMenu& menu, int pista) const
+    {
+        for (const auto tipo : instrumentos)
+            menu.addItem ((int) tipo + 1, OchoProcessor::nombresDeTipos()[(int) tipo], true, tipo == ocho.tipoDePista (pista),
+                          dibujos::icono (tipo, color::pistas[pista]));
+    }
+
+    void menuDeInstrumentos (int pista)
+    {
+        juce::PopupMenu menu;
+        ponerInstrumentos (menu, pista);
+        mostrar (menu, filas[(size_t) pista].dibujo, [this, pista] (int opcion) { cambiarInstrumento (pista, (motor::Tipo) (opcion - 1)); });
+    }
+
+    void cambiarInstrumento (int pista, motor::Tipo tipo)
+    {
+        if (tipo == ocho.tipoDePista (pista))
+            return;
+
+        ocho.ponerInstrumento (pista, tipo);
+        const auto que = "Pista " + juce::String (pista + 1) + ": " + OchoProcessor::nombresDeTipos()[(int) tipo];
+
+        // Los sonidos del instrumento nuevo no están en la lista que Omnisphere cargó.
+        if (tipo == motor::Tipo::otro)                      decir (que + ". Ponle su sonido en Omnisphere.");
+        else if (ocho.tieneSonidos (pista))                 decir (que + ". Escoge su sonido con las flechas.");
+        else if (ocho.listaDeSonidos()->cuantos() == 0)     decir (que + ". Ponle su sonido en Omnisphere o con las flechas.");
+        else decir (que + txt (". No viene en tu lista de sonidos: para escogerlo desde aquí, haz otra en Sonidos."));
+    }
+
+    void abrirLibrerias (const juce::String& motivo = {})
+    {
+        panel.setVisible (false);
+        guardarPatron.setVisible (false);
+        panelDeLibrerias.abrir (motivo);
+        panelDeLibrerias.setTopLeftPosition ((ancho - panelDeLibrerias.getWidth()) / 2,
+                                             juce::jmax (8, (alto - panelDeLibrerias.getHeight()) / 2));
+    }
+
+    void menuDeLibrerias()
+    {
+        const auto lista = ocho.listaDeSonidos();
+
+        if (lista->cuantos() == 0 || ocho.faltaAbrirLista())
+        {
+            abrirLibrerias();
+            return;
+        }
+
+        const auto elegida = ocho.libreriaElegida();
+        juce::PopupMenu menu;
+        menu.addSectionHeader (txt ("Librerías de Omnisphere"));
+
+        for (int i = 0; i < lista->librerias.size(); ++i)
+            menu.addItem (10 + i, lista->librerias[i], true, lista->librerias[i] == elegida || lista->librerias.size() == 1);
+
+        if (lista->librerias.size() > 1)
+            menu.addItem (1, "Todas (Nuevos sonidos escoge una)", true, elegida.isEmpty());
+
+        menu.addSeparator();
+        menu.addItem (2, txt ("Escoger librerías..."));
+        mostrar (menu, librerias, [this, lista] (int opcion)
+        {
+            if (opcion == 2)
+                abrirLibrerias();
+            else
+                ocho.elegirLibreria (opcion == 1 || lista->librerias.size() == 1 ? juce::String() : lista->librerias[opcion - 10]);
+        });
+    }
+
+    // Si la pista no tiene sonidos en la lista, explica por qué.
+    bool faltanSonidos (int pista)
+    {
+        if (ocho.tieneSonidos (pista))
+        {
+            if (ocho.faltaAbrirLista())
+                abrirLibrerias();       // otra vez los pasos
+
+            return ocho.faltaAbrirLista();
+        }
+
+        const auto nombre = OchoProcessor::nombresDeTipos()[(int) ocho.tipoDePista (pista)];
+
+        if (ocho.tipoDePista (pista) == motor::Tipo::otro)
+            decir (txt ("Primero escoge el instrumento de la pista: clic en su dibujo."));
+        else if (ocho.listaDeSonidos()->cuantos() == 0)
+            abrirLibrerias();
+        else
+            abrirLibrerias (txt ("Tu lista no trae ") + nombre + txt (". Escoge librerías, hazla otra vez y ábrela en Omnisphere."));
+
+        return true;
+    }
+
+    void cambiarSonido (int pista, int saltos)
+    {
+        if (! faltanSonidos (pista))
+            decir (ocho.cambiarSonido (pista, saltos));
+    }
+
+    void menuDeSonidos (int pista)
+    {
+        if (faltanSonidos (pista))
+            return;
+
+        const auto lista = ocho.listaDeSonidos();
+        const auto elegida = ocho.libreriaElegida();
+        const auto puesto = ocho.sonidoDePista (pista);
+        const auto& suyos = lista->pistas[(size_t) pista];
+        juce::PopupMenu menu;
+
+        for (const auto& libreria : lista->librerias)
+        {
+            juce::PopupMenu parte;
+
+            for (size_t n = 0; n < suyos.size(); ++n)
+                if (suyos[n].libreria == libreria)
+                    parte.addItem ((int) n + 1, suyos[n].corto(), true, suyos[n].es (puesto));
+
+            if (parte.getNumItems() == 0)
+                continue;
+
+            if (elegida == libreria || lista->librerias.size() == 1)
+            {
+                menu = parte;
+                break;
+            }
+
+            menu.addSubMenu (libreria, parte);
+        }
+
+        mostrar (menu, filas[(size_t) pista].sonido, [this, pista] (int opcion) { decir (ocho.escogerSonido (pista, opcion - 1)); });
     }
 
     OchoProcessor& ocho;
@@ -1071,13 +1502,14 @@ private:
     std::array<BotonConMenu, OchoProcessor::numPatrones> patrones;
     std::array<juce::TextButton, 3> compases;
     std::array<juce::TextButton, 2> paginas, modo;
-    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca;
+    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos;
     juce::Slider humano;
     std::unique_ptr<Estado::SliderAttachment> enlaceHumano;
     std::array<Fila, numPistas> filas;
     Cuadricula cuadricula;
     PanelDePaso panel;
     PanelDeGuardar guardarPatron;
+    PanelDeLibrerias panelDeLibrerias;
     juce::ParameterAttachment enlacePatron, enlaceModo;
     juce::TooltipWindow ayudas { this, 700 };
     juce::String mensaje;

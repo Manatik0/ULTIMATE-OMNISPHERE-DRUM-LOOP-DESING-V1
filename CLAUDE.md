@@ -27,7 +27,9 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - El hi-hat varía de fuerza solo, sin clips de automatización.
 - Botón para borrar toda la cuadrícula de una vez.
 - Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar.
-- Candado por pista: con él cerrado, ni "Nuevo ritmo" ni un género le cambian golpes, swing o dinámica, y el patrón conserva sus compases. Vale para todas las letras y se guarda con el proyecto. "Borrar todo", la biblioteca y la edición a mano no lo toman en cuenta.
+- Candado por pista: con él cerrado, ni "Nuevo ritmo" ni un género le cambian golpes, swing o dinámica, ni "Nuevos sonidos" su sonido, y el patrón conserva sus compases. Vale para todas las letras y se guarda con el proyecto. "Borrar todo", la biblioteca y la edición a mano no lo toman en cuenta.
+- Sonidos de Omnisphere desde el plugin (30 de diciembre de 2026): él escoge librerías, cada pista tiene flechas para probar sus sonidos y "Nuevos sonidos" le cambia el sonido a las pistas sin candado, todos de una misma librería. El Match de Omnisphere no se puede pedir desde fuera: lo parecido es la librería.
+- Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo y Efecto.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -133,7 +135,8 @@ target_link_libraries(Ocho
 
 - `Source/Motor.h`: el secuenciador, **sin nada de JUCE**. Recibe patrón, ajustes, semilla y un rango de tiempo `[inicio, fin)` en negras (ppq), y regresa los golpes que caen ahí, con swing, humano, probabilidad y redobles ya aplicados.
 - `Source/PluginProcessor`: lee la posición de FL con `getPlayHead()->getPosition()`, llama al motor y escribe las notas en el `MidiBuffer`, pista N por el canal N, cada una en su muestra. El audio sale en silencio.
-- `Source/PluginEditor`: la cuadrícula.
+- `Source/PluginEditor`: la ventana. `Source/Dibujos.h`: el dibujo de cada instrumento.
+- `Source/Sonidos`: lee las librerías de Omnisphere y hace la lista de sonidos. Nada de esto va en el hilo de audio.
 - `Tests/`: pruebas del motor y un host de consola que carga el VST3 ya compilado.
 
 Motor:
@@ -167,6 +170,22 @@ Mismas fórmulas del script de piano roll que se le hizo en diciembre. `s` es el
   - Rebote: 1.0, 0.6, 0.8, 0.55 y repite. Dentro de un redoble va subiendo: `0.55 + 0.45 × golpe/total`.
 - Fuerza final entre 0.08 y 1.0. Largo de nota: 0.5 de paso, y 0.3 en redobles.
 - Fill: en los últimos 4 pasos del compás, tarola y tom tocan todos los pasos con fuerza 0.55, 0.70, 0.85 y 1.0, y el hat cerrado se calla. Se apaga solo. Si se pica ya dentro de esos 4 pasos, cae en el compás siguiente.
+
+## Sonidos de Omnisphere
+
+Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de diciembre de 2026: las órdenes pasan por el puerto también en Stop y la lista regresa al abrir el proyecto.
+
+- Omnisphere cambia el sonido de una parte cuando recibe una nota que tiene asignada en MIDI Learn. El plugin escribe esa lista en `C:\ProgramData\Spectrasonics\STEAM\Omnisphere\Settings Library\Presets\MIDI Learn\Ultimate Omni Drum Design.midiLrn` y Manuel la abre una vez por proyecto: clic derecho en una parte vacía de Omnisphere > MIDI Learn and Automation > Load Template. Reemplaza las asignaciones que hubiera y se guarda con el proyecto.
+- Las órdenes son las notas de los canales 9 a 16, donde ninguna parte escucha: caben 1,024 sonidos. En el archivo `Ch` y `PN` (la parte) cuentan desde 0 y manda `PN`, no el canal.
+- Si la nota se prende y se apaga en la misma muestra, Omnisphere no obedece. Por eso se apaga en otro bloque.
+- Los nombres se escriben igual que en sus archivos `.db`: `&`, `<`, `>`, `"` y `'` van con su número (`&#62;`). Algunos acaban en espacio.
+- Con `n` sonidos en la lista, FL se detiene unos `0.4 + 2.9e-6 × n²` segundos al abrir el proyecto.
+- Una lista distinta ocupa otros lugares, pero con más de 512 sonidos se enciman, y la que Omnisphere sigue trayendo le pondría a otra pista un sonido equivocado. Por eso, desde que se hace una lista distinta hasta que él pica "Ya la abrí", el plugin no manda órdenes.
+- Omnisphere a veces enseña el nombre que el sonido trae por dentro (`#Plopmelk Snare`) y no el del archivo (`AV │ Plopmelk Snare`). Es el mismo.
+- Muchos sonidos vienen con el mismo nombre en varias librerías (256 entre Analog Vibes y Electronic Production) y solo cambian de volumen o ajustes. Para "Nuevos sonidos" son el mismo.
+- FL cierra la ventana del plugin al abrir la de Omnisphere. Por eso, si falta abrir la lista, los pasos salen solos al volver.
+- El plugin no sabe qué sonido trae Omnisphere hasta que él pone uno.
+- `motor::Tipo` se guarda como número: los instrumentos nuevos van al final.
 
 ## Cosas de FL que hay que cuidar
 

@@ -6,7 +6,7 @@
 
 class Interfaz;
 
-// La interfaz se dibuja siempre a 1200 x 590 y se escala al tamaño de la ventana.
+// La interfaz se dibuja siempre a 1312 x 606 y se escala al tamaño de la ventana.
 class OchoEditor final : public juce::AudioProcessorEditor
 {
 public:

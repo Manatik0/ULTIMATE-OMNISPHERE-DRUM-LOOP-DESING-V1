@@ -21,7 +21,8 @@ constexpr double negrasPorPaso = 0.25;
 
 enum class Redoble : std::uint32_t { ninguno, doble, tresillo };   // tresillo: 3 golpes en 2 pasos
 enum class Dinamica { plana, acentos, ola, humana, rebote };
-enum class Tipo { otro, kick, snare, clap, hatCerrado, hatAbierto, tom, crash, ride, percusion };
+// El número se guarda en los proyectos: los nuevos van al final.
+enum class Tipo { otro, kick, snare, clap, hatCerrado, hatAbierto, tom, crash, ride, percusion, shaker, bajo, efecto };
 
 struct Paso
 {
@@ -258,7 +259,8 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
                                 + humano * 0.15 * (2.0 * azar (a.semilla, pista, s, Uso::fuerza, g) - 1.0);
 
             golpe.fuerza = (float) std::clamp (fuerza, 0.08, 1.0);
-            golpe.largo = (total > 1 ? 0.3 : 0.5) * negrasPorPaso;
+            // Un bajo tan corto sonaría cortado: dura un tiempo o hasta su siguiente golpe.
+            golpe.largo = (total > 1 ? 0.3 : ajustes.tipo == Tipo::bajo ? 4.0 : 0.5) * negrasPorPaso;
             emitir (golpe);
         }
     }
