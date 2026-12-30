@@ -441,6 +441,9 @@ void OchoProcessor::deshacer()
         seguido = -1;
         ponerParametro ("patron", (float) anterior.patron);
 
+        if (anterior.genero != Foto::mismoGenero)
+            generoElegido = anterior.genero;
+
         if (anterior.regresaAjustes)
             for (int i = 0; i < numPistas; ++i)
             {
@@ -713,6 +716,7 @@ juce::String OchoProcessor::cargarGenero (int indice)
     juce::StringArray sinPista;
     auto anterior = tomarFoto();        // antes de que el género mueva las perillas
     anterior.regresaAjustes = true;
+    anterior.genero = generoElegido;
     const auto nueva = armarGenero (indice, true, sinPista);
 
     if (! nueva.lleno)

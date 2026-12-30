@@ -105,6 +105,8 @@ private:
         int patron = 0;
         bool lleno = false;
         std::array<float, motor::numPistas> swing {}, dinamica {};
+        static constexpr int mismoGenero = -2;
+        int genero = mismoGenero;       // el que Deshacer regresa; -1 = cualquiera
         bool regresaAjustes = false;    // Deshacer las pone solo si lo que se hizo las cambió
     };
 

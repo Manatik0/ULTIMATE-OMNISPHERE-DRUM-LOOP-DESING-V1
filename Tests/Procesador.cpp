@@ -418,7 +418,26 @@ void probarDeshacerAjustes (const juce::File& carpeta)
     ocho.deshacer();
     siguen (13.0f, 2.0f, "Deshacer no regresa las perillas tras el genero");
 
+    revisar (ocho.nombresDeGeneros()[ocho.numGeneroElegido()] == "Lo-fi", "Deshacer no regresa el genero");
+
     ocho.elegirCualquierGenero();
+    ocho.cargarGenero (0);
+    ocho.cargarGenero (1);
+    ocho.deshacer();
+    revisar (ocho.numGeneroElegido() == 0, "Deshacer no regresa el genero de en medio");
+    ocho.deshacer();
+    revisar (ocho.numGeneroElegido() == -1, "Deshacer no regresa a Cualquiera");
+
+    // Un borrado o la biblioteca no cambian el genero: Deshacer tampoco.
+    ocho.cargarDeBiblioteca (archivos[0]);
+    ocho.cargarGenero (2);
+    ocho.limpiarPatron();
+    ocho.elegirCualquierGenero();
+    ocho.deshacer();
+    revisar (ocho.numGeneroElegido() == -1, "Deshacer un borrado cambio el genero");
+    ocho.deshacer();
+    ocho.deshacer();
+
     ocho.nuevoRitmo (azar);
     ocho.nuevoRitmo (azar);
     ocho.deshacer();
