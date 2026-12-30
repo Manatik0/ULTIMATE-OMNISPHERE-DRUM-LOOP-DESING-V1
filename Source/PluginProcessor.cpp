@@ -662,7 +662,13 @@ bool OchoProcessor::escribirGolpe (const Grabado& golpe)
     const auto antes = patron.leer (golpe.pista, s);
     auto nuevo = antes.prendido ? antes : motor::Paso();     // si ya había uno, solo cambia su fuerza
     nuevo.prendido = true;
-    nuevo.fuerza = golpe.fuerza;
+
+    // Un pad a veces manda dos golpes seguidos, el segundo casi sin fuerza: si caen en el
+    // mismo paso, se queda la del más fuerte.
+    auto& ultimo = ultimos[(size_t) golpe.pista];
+    const bool doble = antes.prendido && ultimo.paso == golpe.paso && ultimo.patron == golpe.patron && ultimo.tanda == golpe.tanda;
+    nuevo.fuerza = doble ? juce::jmax (antes.fuerza, golpe.fuerza) : golpe.fuerza;
+    ultimo = golpe;
 
     if (nuevo.empacar() == antes.empacar())
         return false;

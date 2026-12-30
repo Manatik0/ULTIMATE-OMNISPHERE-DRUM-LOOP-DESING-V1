@@ -166,7 +166,7 @@ private:
     };
 
     // Un golpe grabado, camino al hilo de la ventana.
-    struct Grabado { int patron = 0, pista = 0, numPasos = 32, fuerza = 82; std::int64_t paso = 0; std::uint32_t tanda = 0; };
+    struct Grabado { int patron = 0, pista = 0, numPasos = 32, fuerza = 82; std::int64_t paso = -1; std::uint32_t tanda = 0; };
     // Cada vuelta de cada pista se deshace por separado.
     struct Vuelta { int patron = -1; std::int64_t numero = -1; std::uint32_t tanda = 0; };
 
@@ -231,6 +231,7 @@ private:
     Foto copia;
     std::vector<Foto> historial;                // para Deshacer, el más nuevo al final
     std::array<Vuelta, motor::numPistas> vueltas;   // la última que se guardó en el historial
+    std::array<Grabado, motor::numPistas> ultimos;  // el último golpe grabado en cada pista
     std::atomic<int> generoElegido { -1 };
 
     // Solo del hilo de audio.

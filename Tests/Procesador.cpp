@@ -690,6 +690,23 @@ void probarPads (const juce::File& archivo)
         revisar (prendidos (ocho, 0, 0) == antes, "Deshacer no regresa el genero tras grabar");
     }
 
+    // Un pad a veces manda dos golpes seguidos, el segundo casi sin fuerza: se queda la del
+    // fuerte. En otra vuelta, uno mas suave si la cambia.
+    for (const int tamano : { 1, 480, 2048, 0 })
+    {
+        OchoProcessor ocho;
+        planas (ocho);
+        ocho.grabar (true);
+        const auto fuerza = [&ocho] (int s) { return ocho.patrones[0].leer (0, s).fuerza; };
+        const auto anotar = [&ocho] (juce::int64) { ocho.escribirLoGrabado(); };
+        tocar (ocho, 8.0, 0.0, tamano, { { en (4.0), 36, true, 0.9f }, { en (4.2), 36, true, 0.1f }, { en (11.8), 36, true, 0.2f }, { en (12.1), 36, true, 0.7f } }, anotar);
+        ocho.escribirLoGrabado();
+        revisar (prendidos (ocho, 0, 0) == Pasos { 4, 12 } && std::abs (fuerza (4) - 90) <= 1 && std::abs (fuerza (12) - 70) <= 1, "un golpe doble baja la fuerza");
+        tocar (ocho, 8.0, 0.0, tamano, { { en (4.1), 36, true, 0.3f } }, anotar);
+        ocho.escribirLoGrabado();
+        revisar (std::abs (fuerza (4) - 30) <= 1, "en otra vuelta no cambia la fuerza");
+    }
+
     // Aqui nadie atiende los mensajes de JUCE y su reloj a veces se queda esperando.
     const auto esperar = [] (const std::function<bool()>& listo)
     {
