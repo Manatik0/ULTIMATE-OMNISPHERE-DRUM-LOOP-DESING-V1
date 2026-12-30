@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "pasos": 32,
+  "simbolos": [
+    {
+      "simbolo": "x",
+      "tipo": "normal",
+      "fuerza": 0.82,
+      "golpes": 1,
+      "enPasos": 1
+    },
+    {
+      "simbolo": "X",
+      "tipo": "fuerte",
+      "fuerza": 1.0,
+      "golpes": 1,
+      "enPasos": 1
+    },
+    {
+      "simbolo": "o",
+      "tipo": "suave",
+      "fuerza": 0.5,
+      "golpes": 1,
+      "enPasos": 1
+    },
+    {
+      "simbolo": "r",
+      "tipo": "redoble",
+      "fuerza": 0.75,
+      "golpes": 2,
+      "enPasos": 1
+    },
+    {
+      "simbolo": "t",
+      "tipo": "tresillo",
+      "fuerza": 0.75,
+      "golpes": 3,
+      "enPasos": 2
+    }
+  ],
+  "rim": {
+    "Cumbia": "Tarola",
+    "Afrobeats": "Tarola",
+    "Lo-fi": null
+  },
+  "nota": "Rim no tiene pista de fábrica: va a la pista indicada en rim, o se omite si es null. Al cargar un género, avisar qué sonido se quedó sin pista.",
+  "generos": [
+    {
+      "nombre": "Reggaetón",
+      "bpm": 95,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x...x...x...x...x...x...x...x...",
+        "Tarola": "...x..x....x..x....x..x....x..x.",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+        "Hat abierto": "..............x...............x.",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Trap",
+      "bpm": 140,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x......x..x.....x.....x...x..x..",
+        "Clap": "........x...............x.......",
+        "Tarola": "........x...............x......x",
+        "Hat cerrado": "x.x.x.x.x.x.rrx.x.x.x.t.x.x.rrrr",
+        "Hat abierto": "......................x.........",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Drill",
+      "bpm": 142,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x.........x.......x.......x..x..",
+        "Tarola": "........x.............x.....x...",
+        "Hat cerrado": "x..x..x.x..x..x.x..x..x.x.rx..x.",
+        "Percusión": "....x.......x.......x.......x..."
+      }
+    },
+    {
+      "nombre": "Boom bap",
+      "bpm": 90,
+      "swing": 30,
+      "pistas": {
+        "Bombo": "x.....x...x.....x......x.x...x..",
+        "Tarola": "....x.......x.......x.......x..o",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x...",
+        "Hat abierto": "..............................x."
+      }
+    },
+    {
+      "nombre": "Lo-fi",
+      "bpm": 80,
+      "swing": 40,
+      "pistas": {
+        "Bombo": "x......x..x.....x.....x...x.x...",
+        "Tarola": "....x.......x.......x.......x...",
+        "Rim": "..........o...............o..o..",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x."
+      }
+    },
+    {
+      "nombre": "House",
+      "bpm": 124,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x...x...x...x...x...x...x...x...",
+        "Clap": "....x.......x.......x.......x...",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+        "Hat abierto": "..x...x...x...x...x...x...x...x.",
+        "Percusión": ".x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Cumbia",
+      "bpm": 95,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x.......x.......x.......x.....x.",
+        "Rim": "....x.......x.......x.......x...",
+        "Percusión": "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx",
+        "Tom": "..x...x...x.x.x...x...x...x.x.x.",
+        "Hat abierto": "..x...x...x...x...x...x...x...x."
+      }
+    },
+    {
+      "nombre": "Rock",
+      "bpm": 120,
+      "swing": 0,
+      "pistas": {
+        "Bombo": "x.....x.x.......x.....x.x...x...",
+        "Tarola": "....x.......x.......x.......x.x.",
+        "Hat cerrado": "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+        "Crash": "X..............................."
+      }
+    },
+    {
+      "nombre": "Afrobeats",
+      "bpm": 105,
+      "swing": 15,
+      "pistas": {
+        "Bombo": "x..x..x...x..x..x..x..x...x.....",
+        "Rim": "...x..x....x..x....x..x....x..x.",
+        "Clap": "........x...............x.......",
+        "Hat cerrado": "x.xxx.xxx.xxx.xxx.xxx.xxx.xxx.xx",
+        "Percusión": "..x...x...x...x...x...x...x..xx."
+      }
+    }
+  ]
+}
