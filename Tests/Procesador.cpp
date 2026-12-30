@@ -581,6 +581,168 @@ void probarCandado (const juce::File& archivo)
     revisar (copia.pistaCerrada (3) && ! copia.pistaCerrada (0), "el candado no se guarda");
 }
 
+// Cada clic de Nuevo ritmo les cambia los golpes, de forma que se note, a todas las pistas
+// sin candado, y los de atras del genero siguen sonando en la tarola o en el clap.
+void probarQueCambienTodas()
+{
+    constexpr int clics = 60;
+    juce::Random azar (21);
+    using Oido = std::vector<int>;
+    // Un golpe casi sin fuerza no cuenta: no se nota.
+    const auto oido = [] (OchoProcessor& o, int pista)
+    {
+        Oido v;
+        for (int s = 0; s < o.patrones[0].numPasos; ++s)
+        {
+            const auto p = o.patrones[0].leer (pista, s);
+            v.push_back (p.prendido && p.fuerza >= 50 ? 1 + (int) p.redoble : 0);
+        }
+        return v;
+    };
+    const auto vacia = [] (const Oido& v) { return std::all_of (v.begin(), v.end(), [] (int x) { return x == 0; }); };
+    const auto fuertes = [] (OchoProcessor& o)
+    {
+        std::vector<int> v;
+        for (int s = 0; s < 32; ++s)
+            if (o.patrones[0].leer (1, s).fuerza >= 70 && o.patrones[0].leer (1, s).prendido)
+                v.push_back (s);
+            else if (o.patrones[0].leer (2, s).fuerza >= 70 && o.patrones[0].leer (2, s).prendido)
+                v.push_back (s);
+        return v;
+    };
+    // Da clics y cuenta en cuantos cambio cada pista.
+    const auto picar = [&] (OchoProcessor& o, const juce::String& caso)
+    {
+        std::array<int, 8> cambios {};
+        for (int clic = 0; clic < clics; ++clic)
+        {
+            std::array<Oido, 8> antes;
+            for (int i = 0; i < 8; ++i)
+                antes[(size_t) i] = oido (o, i);
+            o.nuevoRitmo (azar);
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto ahora = oido (o, i);
+                const bool cambio = ahora != antes[(size_t) i];
+                cambios[(size_t) i] += cambio;
+                if (o.pistaCerrada (i))
+                    revisar (! cambio, "cambio con candado la pista " + juce::String (i + 1) + caso);
+                else
+                    revisar (cambio || vacia (ahora), "se quedo igual la pista " + juce::String (i + 1) + caso);
+            }
+        }
+        return cambios;
+    };
+
+    const int cuantosGeneros = OchoProcessor().nombresDeGeneros().size();
+
+    for (int g = 0; g < cuantosGeneros; ++g)
+        for (const int largo : { 16, 32, 64 })
+        {
+            OchoProcessor ocho;
+            ocho.cargarGenero (g);
+            const auto deAtras = fuertes (ocho);
+            ocho.patrones[0].numPasos = largo;
+            const auto caso = " en " + ocho.nombresDeGeneros()[g] + " de " + juce::String (largo) + " pasos";
+            const auto cambios = picar (ocho, caso);
+
+            for (int i = 0; i < 8; ++i)
+                revisar (cambios[(size_t) i] >= clics * (i < 4 ? 7 : 3) / 10, "casi no cambia la pista " + juce::String (i + 1) + caso + ": " + juce::String (cambios[(size_t) i]));
+
+            for (int clic = 0; clic < clics; ++clic)
+            {
+                ocho.nuevoRitmo (azar);
+                const auto ahora = fuertes (ocho);
+                revisar (std::includes (ahora.begin(), ahora.end(), deAtras.begin(), deAtras.end()), "perdio un golpe de atras" + caso);
+            }
+        }
+
+    // Con candado en una pista, o en todas menos una.
+    for (int pista = 0; pista < 8; ++pista)
+        for (const bool soloEsa : { false, true })
+            for (const auto* genero : { "Trap", "House", "Rock", "Afrobeats" })
+            {
+                OchoProcessor ocho;
+                ocho.cargarGenero (ocho.nombresDeGeneros().indexOf (genero));
+                for (int i = 0; i < 8; ++i)
+                    ocho.cerrarPista (i, (i == pista) != soloEsa);
+                const auto cambios = picar (ocho, juce::String (soloEsa ? " con todas cerradas menos la " : " con candado en la ") + juce::String (pista + 1) + " en " + genero);
+                // El hat abierto le cede sus pasos al cerrado cuando ese tiene candado.
+                revisar (! soloEsa || pista == 4 || cambios[(size_t) pista] == clics, "un clic no cambio la unica pista abierta: " + juce::String (pista + 1) + " en " + genero);
+            }
+
+    // En Mute no se oye: los de atras los toca la otra.
+    for (const int muda : { 1, 2 })
+    {
+        OchoProcessor ocho;
+        ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Boom bap"));
+        poner (ocho, OchoProcessor::id ("mute", muda).toRawUTF8(), 1.0f);
+        for (int clic = 0; clic < clics; ++clic)
+        {
+            ocho.nuevoRitmo (azar);
+            for (const int s : { 4, 12, 20, 28 })
+                revisar (ocho.patrones[0].leer (3 - muda, s).prendido, "en Mute se perdio un golpe de atras");
+        }
+    }
+
+    // Una tarola con candado manda aunque vaya suave: el clap no inventa otros golpes de atras.
+    {
+        OchoProcessor ocho;
+        ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Boom bap"));
+        for (int s = 0; s < 32; ++s)
+            ocho.patrones[0].escribir (1, s, { s % 16 == 8, 60, 100, motor::Redoble::ninguno });
+        ocho.cerrarPista (1, true);
+        for (int clic = 0; clic < clics; ++clic)
+        {
+            ocho.nuevoRitmo (azar);
+            for (const int s : { 4, 12, 20, 28 })
+                revisar (! ocho.patrones[0].leer (2, s).prendido, "el clap no sigue a la tarola con candado");
+        }
+    }
+
+    // Dos pistas con el mismo instrumento, o sin tarola ni clap.
+    using motor::Tipo;
+    for (const auto tipo : { Tipo::kick, Tipo::snare, Tipo::clap, Tipo::hatCerrado, Tipo::hatAbierto, Tipo::tom, Tipo::crash, Tipo::ride, Tipo::percusion })
+    {
+        OchoProcessor ocho;
+        ocho.ponerInstrumento (6, tipo);
+        ocho.ponerInstrumento (7, tipo);
+        const auto cambios = picar (ocho, " con dos pistas del tipo " + juce::String ((int) tipo));
+        revisar (cambios[6] >= clics / 3 && cambios[7] >= clics / 3, "la segunda pista del mismo instrumento casi no cambia: " + juce::String ((int) tipo));
+
+        for (int i = 0; i < 8; ++i)
+            ocho.ponerInstrumento (i, tipo);
+        picar (ocho, " con las ocho del tipo " + juce::String ((int) tipo));
+    }
+
+    for (const int quitar : { 1, 2, 3 })        // sin tarola, sin clap y sin ninguno de los dos
+    {
+        OchoProcessor ocho;
+        for (const int pista : { 1, 2 })
+            if ((quitar & pista) != 0)
+                ocho.ponerInstrumento (pista, Tipo::otro);
+        ocho.cerrarPista (quitar == 1 ? 2 : 1, true);
+        picar (ocho, " sin tarola o sin clap");
+        ocho.cerrarPista (quitar == 1 ? 2 : 1, false);
+        picar (ocho, " sin tarola o sin clap, abierta");
+    }
+
+    // Lo que Nuevo ritmo no toca: si solo eso queda abierto, lo dice y no cambia nada.
+    {
+        OchoProcessor ocho;
+        ocho.cargarGenero (0);
+        ocho.ponerInstrumento (7, Tipo::bajo);
+        ocho.patrones[0].escribir (7, 3, { true, 80, 100, motor::Redoble::ninguno });
+        for (int i = 0; i < 7; ++i)
+            ocho.cerrarPista (i, true);
+        juce::MemoryBlock antes, despues;
+        ocho.getStateInformation (antes);
+        revisar (ocho.nuevoRitmo (azar).contains ("Bajo"), "no dice que el bajo no lo toca");
+        ocho.getStateInformation (despues);
+        revisar (antes == despues, "solo con el bajo abierto cambio algo");
+    }
+}
+
 //==============================================================================
 // Los pads del controlador: suenan siempre y, con Grabar, su golpe cae en la cuadricula.
 void probarPads (const juce::File& archivo)
@@ -1746,11 +1908,8 @@ void fotoDeDibujos (const juce::File& archivo)
     guardarFoto (imagen, archivo);
 }
 
-int main (int argc, char* argv[])
+void probarSecuenciador (const juce::File& carpeta)
 {
-    const juce::ScopedJuceInitialiser_GUI juce_;
-    const auto carpeta = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? juce::String::fromUTF8 (argv[1]) : juce::String ("."));
-    carpeta.createDirectory();
     const motor::Paso golpe { true, 100, 100, motor::Redoble::ninguno };
 
     std::cout << "Libre: un patron de 2 compases completo aunque el de FL dure 1" << std::endl;
@@ -1899,8 +2058,6 @@ int main (int argc, char* argv[])
 
                 for (int s = 0; s < 32; ++s)
                 {
-                    revisar (! prendido (base, 1, s) || prendido (v, 1, s), "perdio una tarola: " + generos[g]);
-                    revisar (! prendido (base, 2, s) || prendido (v, 2, s), "perdio un clap: " + generos[g]);
                     revisar (! (prendido (v, 3, s) && prendido (v, 4, s)), "hat abierto y cerrado juntos");
                     for (int i = 0; i < 8; ++i)
                         golpes += prendido (v, i, s);
@@ -1941,33 +2098,54 @@ int main (int argc, char* argv[])
             revisar (ocho.parametros.getRawParameterValue (OchoProcessor::id ("swing", i))->load() < 0.01f, "queda swing del genero anterior");
         foto (ocho, carpeta.getChildFile ("nuevo.png"));
     }
+}
 
-    std::cout << "Candado por pista" << std::endl;
-    probarCandado (carpeta.getChildFile ("candado.png"));
+// Con un segundo argumento, de 1 a 3, corre solo esa parte: asi las tres se corren a la vez.
+int main (int argc, char* argv[])
+{
+    const juce::ScopedJuceInitialiser_GUI juce_;
+    const auto carpeta = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? juce::String::fromUTF8 (argv[1]) : juce::String ("."));
+    carpeta.createDirectory();
+    const int parte = argc > 2 ? juce::String (argv[2]).getIntValue() : 0;
 
-    std::cout << "Pads y grabar en la cuadricula" << std::endl;
-    probarPads (carpeta.getChildFile ("pads.png"));
-
-    std::cout << "Sonidos de Omnisphere e instrumentos" << std::endl;
-    fotoDeDibujos (carpeta.getChildFile ("dibujos.png"));
-    probarSonidos (carpeta);
-
-    std::cout << "Clics en la cuadricula" << std::endl;
-    probarClics (carpeta.getChildFile ("panel.png"));
-
-    std::cout << "Cancion: la pantalla sigue la rola" << std::endl;
-    probarSeguir();
-
-    std::cout << "Biblioteca" << std::endl;
-    probarBiblioteca (carpeta);
-    probarDeshacerAjustes (carpeta);
-
+    if (parte == 0 || parte == 1)
     {
+        probarSecuenciador (carpeta);
+
+        std::cout << "Nuevo ritmo cambia todas las pistas sin candado" << std::endl;
+        probarQueCambienTodas();
+
+        std::cout << "Candado por pista" << std::endl;
+        probarCandado (carpeta.getChildFile ("candado.png"));
+    }
+
+    if (parte == 0 || parte == 2)
+    {
+        std::cout << "Pads y grabar en la cuadricula" << std::endl;
+        probarPads (carpeta.getChildFile ("pads.png"));
+    }
+
+    if (parte == 0 || parte == 3)
+    {
+        std::cout << "Sonidos de Omnisphere e instrumentos" << std::endl;
+        fotoDeDibujos (carpeta.getChildFile ("dibujos.png"));
+        probarSonidos (carpeta);
+
+        std::cout << "Clics en la cuadricula" << std::endl;
+        probarClics (carpeta.getChildFile ("panel.png"));
+
+        std::cout << "Cancion: la pantalla sigue la rola" << std::endl;
+        probarSeguir();
+
+        std::cout << "Biblioteca" << std::endl;
+        probarBiblioteca (carpeta);
+        probarDeshacerAjustes (carpeta);
+
         // Una nota por tiempo, canales 1 a 8: lo que espera OchoHost.
         OchoProcessor ocho;
         for (int i = 0; i < 8; ++i)
         {
-            ocho.patrones[0].escribir (i, i * 4, golpe);
+            ocho.patrones[0].escribir (i, i * 4, { true, 100, 100, motor::Redoble::ninguno });
             poner (ocho, OchoProcessor::id ("dinamica", i).toRawUTF8(), 0.0f);
         }
         juce::MemoryBlock estado;

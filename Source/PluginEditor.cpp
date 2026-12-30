@@ -860,7 +860,7 @@ public:
         addAndMakeVisible (genero);
 
         nuevo.setButtonText ("Nuevo ritmo");
-        nuevo.setTooltip (txt ("Inventa otro ritmo del género escogido"));
+        nuevo.setTooltip (txt ("Inventa otro ritmo del género escogido. Cambia todas las pistas sin candado"));
         nuevo.setColour (juce::TextButton::buttonColourId, Colour { 0xff7c5cff });
         nuevo.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
         nuevo.onClick = [this]
