@@ -625,6 +625,9 @@ void armarOmnisphere (const juce::File& carpeta)
     guardar ("Dos", bateria ("DO", 3) + dir ("Drums + Perc", dir ("Shakers", varios ("DO", "Shaker", 4)) + dir ("Percussion High", varios ("DO", "Conga", 4))), 0);
     guardar ("Tres", dir ("Bass Sounds", dir ("Bass Sustain", varios ("TR", "Largo", 3)) + dir ("Bass 808", varios ("TR", "Ocho", 3)) + dir ("Bass BPM", varios ("TR", "Ritmo", 3)))
                          + dir ("Hits + Bits", dir ("Zaps", varios ("TR", "Zap", 2))), 0);
+    guardar ("Voces", dir ("Vox Humana", dir ("Vox", varios ("VO", "Voz", 3))) + dir ("Keyboards", dir ("Keys", varios ("VO", "Piano", 200)))
+                          + dir ("Pads", dir ("Pads Lush", varios ("VO", "Nube", 4))) + dir ("Effects", dir ("FX Risers", varios ("VO", "Sube", 2)))
+                          + dir ("ARP + BPM", dir ("Arps", varios ("VO", "Arpegio", 5))) + dir ("Synths", dir ("Synth BPM", varios ("VO", "Pulso", 5))), 0);
     for (int i = 1; i <= 5; ++i)
         guardar ("Grande " + juce::String (i), dir ("Drums + Perc", dir ("Kicks", varios ("GR", "Kick", 120)) + dir ("Snares", varios ("GR", "Snare", 90)) + dir ("Toms", varios ("GR", "Tom", 2)))
                              + dir ("Bass Sounds", dir ("Bass 808", varios ("GR", "Ocho", i == 1 ? 200 : 0))), 0);
@@ -685,14 +688,22 @@ void probarSonidos (const juce::File& carpeta)
              && cuenta ("Tres", Tipo::efecto) == 2 && cuenta ("Rota", Tipo::kick) == 0, "cuenta mal percusion, bajos o efectos");
     revisar (std::any_of (catalogo.begin(), catalogo.end(), [] (const auto& s) { return s.corto() == "Rock & Roll -> 9 \"Kick\" 's <"; }), "nombre con signos raros");
 
+    // Lo que no es bateria es de Otro, en su grupo; lo que trae su propio ritmo se queda fuera.
+    std::map<juce::String, int> grupos;
+    for (const auto& s : catalogo)
+        if (s.libreria == "Voces" && s.tipo == Tipo::otro)
+            ++grupos[sonidos::gruposDeOtro()[s.orden]];
+    revisar (grupos == std::map<juce::String, int> { { "Voces", 3 }, { "Teclas", 200 }, { "Pads", 4 }, { "Efectos", 2 } } && cuenta ("Uno", Tipo::otro) == 3,
+             "cuenta mal los sonidos de Otro");
+
     const auto primerBajo = std::find_if (catalogo.begin(), catalogo.end(), [] (const auto& s) { return s.libreria == "Tres" && s.tipo == Tipo::bajo; });
     revisar (primerBajo != catalogo.end() && primerBajo->corto() == "Ocho 1", "los 808 van primero y en orden");
 
     OchoProcessor ocho;
     ocho.carpetaDeOmnisphere = omnisphere;
-    revisar (sonidos::libreriasCon (ocho.catalogo(), ocho.tiposDePistas()) == juce::StringArray ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Uno" }), "ofrece librerias que no sirven");
+    revisar (sonidos::libreriasDe (ocho.catalogo()) == juce::StringArray ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno", "Voces" }), "no ofrece todas las librerias");
     revisar (! ocho.tieneSonidos (0), "sin lista no hay sonidos");
-    revisar (ocho.hacerLista ({}).isNotEmpty() && ocho.hacerLista ({ "Tres" }).isNotEmpty() && ! archivo.existsAsFile(), "hizo una lista vacia");
+    revisar (ocho.hacerLista ({}).contains ("al menos una") && ocho.hacerLista ({ "Tres", "Voces" }).contains ("Otro") && ! archivo.existsAsFile(), "hizo una lista vacia");
     revisar (ocho.hacerLista ({ "Dos", "Uno" }).isEmpty() && archivo.existsAsFile(), "no hizo la lista");
 
     auto enArchivo = leerLista (archivo);
@@ -972,6 +983,32 @@ void probarSonidos (const juce::File& carpeta)
         revisar ((int) todo.size() == lista->cuantos() && todo.size() <= 1024 && todo.size() > 1000, "lista grande de " + juce::String ((int) todo.size()));
         revisar (lista->pistas[0].size() == 418 && lista->pistas[1].size() == 418 && lista->pistas[7].size() == 128 + 6 && lista->pistas[5].size() == 18, "reparte mal los lugares");
         revisar (lista->pistas[0].front().libreria == "Dos" && lista->pistas[0].back().libreria == "Uno", "recorta de un solo lado");
+
+        // En Otro, con pocas librerias salen todos; con muchas, 128 de cada una y ceden
+        // las teclas, que son 200.
+        grande.ponerInstrumento (7, Tipo::otro);
+        const auto porGrupo = [&grande]
+        {
+            std::map<int, int> cuantos;
+            for (const auto& s : grande.listaDeSonidos()->pistas[7])
+                if (s.libreria == "Voces")
+                    ++cuantos[s.orden];
+            return cuantos;
+        };
+        revisar (grande.hacerLista ({ "Uno", "Voces" }).isEmpty() && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 200 }, { 7, 4 }, { 9, 2 } }, "Otro no trae todo");
+        revisar (grande.hacerLista ({ "Grande 1", "Grande 2", "Grande 3", "Uno", "Voces" }).isEmpty()
+                 && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 119 }, { 7, 4 }, { 9, 2 } }, "Otro reparte mal los grupos");
+        const auto deOtro = grande.listaDeSonidos();
+
+        juce::MemoryBlock estado;
+        grande.getStateInformation (estado);
+        OchoProcessor copia;
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        const auto regresa = copia.listaDeSonidos();
+        bool igual = regresa->texto() == deOtro->texto();
+        for (size_t n = 0; igual && n < deOtro->pistas[7].size(); ++n)
+            igual = regresa->pistas[7][n].orden == deOtro->pistas[7][n].orden;
+        revisar (igual, "los grupos de Otro no se guardan");
     }
 
     // Cambiar el instrumento.
@@ -1024,6 +1061,49 @@ void probarSonidos (const juce::File& carpeta)
             o.nuevoRitmo (azar);
         intacto ("Nuevo ritmo");
 
+        // Otro, igual; su nota dura hasta un compas y la calla Mute.
+        o.ponerInstrumento (7, Tipo::otro);
+        poner (o, "dinamica8", 0.0f);
+        intacto ("Pasar a Otro");
+        o.cargarGenero (o.nombresDeGeneros().indexOf ("House"));
+        o.nuevoRitmo (azar);
+        intacto ("Con Otro, el genero");
+        o.limpiarPatron();
+        o.patrones[0].numPasos = 64;
+        o.patrones[0].escribir (7, 0, { true, 100, 100, motor::Redoble::ninguno });
+        o.patrones[0].escribir (7, 20, { true, 100, 100, motor::Redoble::ninguno });
+        for (const bool mute : { false, true })
+        {
+            const auto v = tocar (o, 9.9, 0.0, 480, {}, [&] (juce::int64 hechas) { if (mute && hechas >= (juce::int64) porNegra) poner (o, "mute8", 1.0f); });
+            const double dura = v.size() > 1 ? (double) (v[1].muestra - v[0].muestra) / porNegra : 0.0;
+            revisar (v.size() == (mute ? 2 : 4) && v[0].canal == 8 && std::abs (dura - (mute ? 1.0 : 4.0)) < 0.02, "Otro dura mal: " + juce::String (dura));
+        }
+        poner (o, "mute8", 0.0f);
+
+        // Su sonido se prueba mas tiempo, y no decide de que libreria sale el kit.
+        revisar (o.hacerLista ({ "Dos", "Voces" }).isEmpty() && o.tieneSonidos (7), "Otro no usa la libreria sin bateria");
+        o.yaAbrioLista();
+        enArchivo = leerLista (archivo);
+        o.prepareToPlay (hz, 512);
+        o.setRateAndBufferSizeDetails (hz, 512);
+        cabezal.tocando = false;
+        o.cambiarSonido (7, 1);
+        correr (o, 250, 512);
+        revisar (quedo (o, 7) && o.sonidoDePista (7).corto() == "Voz 1" && salen.back().canal == 8 && ! salen.back().prende
+                 && std::abs ((double) (salen.back().muestra - soloPrendidas (salen).back().muestra) / hz - 1.5) < 0.02, "Otro no se prueba bien");
+        for (int vez = 0; vez < 30; ++vez)
+        {
+            revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Dos"), "el kit sale de una libreria sin bateria");
+            correr (o, 4, 512);
+            revisar (quedo (o, 7) && o.sonidoDePista (7).libreria == "Voces" && quedo (o, 0) && o.sonidoDePista (0).libreria == "Dos", "Nuevos sonidos con Otro");
+        }
+        for (int i = 0; i < 7; ++i)
+            o.cerrarPista (i, true);
+        revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Voces"), "solo Otro abierta y no cambia");
+        for (int i = 0; i < 7; ++i)
+            o.cerrarPista (i, false);
+        o.setPlayHead (nullptr);
+
         o.ponerInstrumento (7, Tipo::ride);
         revisar (o.notaDePista (7) == 60 && o.nombreDePista (7) == "Ride", "Bajo a Ride");
         o.cambiarNota (7, 48);
@@ -1059,9 +1139,25 @@ void probarSonidos (const juce::File& carpeta)
         revisar (hacer != nullptr && hacer->isShowing() == ventana->isShowing() && hacer->getParentComponent()->isVisible() && ! hacer->isEnabled(), "no abre el panel de librerias");
         if (hacer == nullptr)
             return;
-        for (auto* hijo : hacer->getParentComponent()->getChildren())
-            if (hijo->getName() == "Uno" || hijo->getName() == "Dos")
-                dynamic_cast<juce::Button*> (hijo)->setToggleState (true, juce::sendNotificationSync);
+        const auto libreria = [&] (const juce::String& nombre) -> juce::TextButton*
+        {
+            for (auto* hijo : hacer->getParentComponent()->getChildren())
+                if (hijo->getName() == nombre)
+                    return dynamic_cast<juce::TextButton*> (hijo);
+            return nullptr;
+        };
+        // Estan todas; las que no traen sus instrumentos dicen Otro y no se prenden solas.
+        for (const auto& nombre : sonidos::libreriasDe (o.catalogo()))
+            revisar (libreria (nombre) != nullptr, "falta la libreria " + nombre);
+        revisar (libreria ("Voces") != nullptr && libreria ("Voces")->getButtonText() == "Voces  Otro" && ! libreria ("Voces")->getClickingTogglesState()
+                 && libreria ("Uno")->getButtonText().startsWith ("Uno  4"), "no distingue las librerias sin bateria");
+        o.ponerInstrumento (7, Tipo::otro);
+        despues->onClick();
+        revisar (libreria ("Voces")->getButtonText() == "Voces  209" && libreria ("Voces")->getClickingTogglesState(), "con Otro no deja usar todas");
+        o.ponerInstrumento (7, Tipo::ride);
+        despues->onClick();
+        for (const auto* nombre : { "Uno", "Dos" })
+            libreria (nombre)->setToggleState (true, juce::sendNotificationSync);
         revisar (hacer->isEnabled(), "no deja hacer la lista");
         hacer->onClick();
         revisar (o.listaDeSonidos()->librerias == juce::StringArray ({ "Dos", "Uno" }) && hacer->getButtonText() == txt ("Ya la abr\xc3\xad"), "el panel no hace la lista");

@@ -16,6 +16,7 @@ constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
 constexpr int largoDeOrden = 1000;      // muestras
 constexpr auto abreLaLista = "Primero abre tu lista nueva en Omnisphere. Los pasos están en Sonidos.";
 constexpr double esperaDePrueba = 0.35, largoDePrueba = 0.4;    // segundos; Omnisphere tarda 0.1 en cambiar
+constexpr double largoDePruebaDeOtro = 1.5;     // un pad o una voz tarda en entrar
 
 struct PistaDeFabrica { const char* nombre; motor::Tipo tipo; motor::Dinamica dinamica; };
 
@@ -47,7 +48,7 @@ motor::Tipo tipoDeSonido (const juce::String& sonido)
 // Ningún género trae golpes para estos.
 bool sinGenero (motor::Tipo tipo)
 {
-    return tipo == motor::Tipo::shaker || tipo == motor::Tipo::bajo || tipo == motor::Tipo::efecto;
+    return tipo == motor::Tipo::shaker || tipo == motor::Tipo::bajo || tipo == motor::Tipo::efecto || tipo == motor::Tipo::otro;
 }
 }
 
@@ -368,9 +369,10 @@ void OchoProcessor::tocarPruebas (juce::MidiBuffer& midi, int muestras)
         }
         else
         {
+            const bool esOtro = tipoDePista (i) == motor::Tipo::otro;
             prueba.nota = notas[(size_t) i].load (std::memory_order_relaxed);
             prueba.suena = true;
-            prueba.faltan = juce::jmax (1, juce::roundToInt (getSampleRate() * largoDePrueba));
+            prueba.faltan = juce::jmax (1, juce::roundToInt (getSampleRate() * (esOtro ? largoDePruebaDeOtro : largoDePrueba)));
             midi.addEvent (juce::MidiMessage::noteOn (i + 1, prueba.nota, 0.82f), muestra);
         }
     }
@@ -635,7 +637,8 @@ juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
     const auto nueva = std::make_shared<const sonidos::Lista> (sonidos::armarLista (catalogo(), librerias, tiposDePistas(), *anterior));
 
     if (nueva->cuantos() == 0)
-        return txt ("Escoge al menos una librería.");
+        return librerias.isEmpty() ? txt ("Escoge al menos una librería.")
+                                   : txt ("No traen nada para tus instrumentos. Ponle Otro a una pista: clic en su dibujo.");
 
     const auto archivo = sonidos::archivoDeLista (carpetaDeOmnisphere);
 
@@ -747,6 +750,7 @@ juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
     const auto actual = listaDeSonidos();
     std::array<std::vector<int>, motor::numPistas> opciones;
     juce::StringArray votos, iguales;       // una librería por cada pista que puede cambiar
+    juce::StringArray acompanan;            // las de Otro o Bajo votan solo si no hay de batería
     bool regresan = true;
 
     for (int i = 0; i < numPistas; ++i)
@@ -768,13 +772,16 @@ juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
             }
         }
 
-        votos.addArray (suyas);
+        (sinGenero (tipoDePista (i)) ? acompanan : votos).addArray (suyas);
 
         if (suyas.isEmpty())
             iguales.add (nombreDePista (i));
         else
             regresan = regresan && puesto.nombre.isNotEmpty();
     }
+
+    if (votos.isEmpty())
+        votos = acompanan;
 
     if (votos.isEmpty())
         return txt ("No hay otros sonidos para las pistas sin candado. Escoge otra librería en Sonidos.");

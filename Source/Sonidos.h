@@ -19,7 +19,7 @@ struct Sonido
 {
     juce::String libreria, nombre;      // tal como los pide Omnisphere: "EL │ Arcade Snare"
     motor::Tipo tipo = motor::Tipo::otro;
-    int orden = 0;                      // los bajos que mejor van con batería, primero
+    int orden = 0;                      // bajos: los que mejor van con batería, primero; Otro: su grupo
 
     juce::String corto() const;         // sin el prefijo de su librería
     bool es (const Sonido& otro) const          { return libreria == otro.libreria && nombre == otro.nombre; }
@@ -30,7 +30,8 @@ using Catalogo = std::vector<Sonido>;
 
 juce::File carpetaDeFabrica();
 Catalogo leerCatalogo (const juce::File& omnisphere);
-juce::StringArray libreriasCon (const Catalogo& catalogo, const Tipos& tipos);   // las que traen algo para estas pistas
+juce::StringArray libreriasDe (const Catalogo& catalogo);
+const juce::StringArray& gruposDeOtro();    // voces, teclas, pads... para el menú de las pistas de Otro
 
 // Qué sonido pone cada orden. Las órdenes son las notas de los canales 9 a 16, donde
 // ninguna parte de Omnisphere escucha.

@@ -49,7 +49,7 @@ void revolver (Patron& p, Ajustes& a, unsigned semilla)
     for (int pista = 0; pista < numPistas; ++pista)
     {
         auto& ajustes = a.pistas[(size_t) pista];
-        ajustes.tipo = (Tipo) de (10);
+        ajustes.tipo = (Tipo) de (13);
         ajustes.dinamica = (Dinamica) de (5);
         ajustes.swing = de (61);
         ajustes.nota = 48 + pista;
@@ -242,6 +242,39 @@ void probarFill()
     revisar (compasParaFill (3.0) == 1 && compasParaFill (3.9) == 1, "fill al compás siguiente");
 }
 
+void probarLargos()
+{
+    std::puts ("Cuánto dura cada nota");
+    Patron p;
+    Ajustes a;
+    p.numPasos = 64;
+    p.escribir (0, 0, { true, 100, 100, Redoble::ninguno });
+
+    const struct { Tipo tipo; double negras; } largos[] = { { Tipo::kick, 0.125 }, { Tipo::bajo, 1.0 }, { Tipo::otro, 4.0 } };
+
+    for (const auto& l : largos)
+    {
+        a.pistas[0].tipo = l.tipo;
+        const auto n = tocar (p, a, 480, 120.0, 8.0)[0];
+        revisar (n.size() == 2 && cerca (n[1].tiempo - n[0].tiempo, l.negras), "largo del tipo " + std::to_string ((int) l.tipo));
+    }
+
+    // Una larga acaba en el siguiente golpe o en cuanto le ponen Mute.
+    p.escribir (0, 6, { true, 100, 100, Redoble::ninguno });
+    const auto n = tocar (p, a, 480, 120.0, 8.0)[0];
+    revisar (n.size() == 4 && cerca (n[1].tiempo, 1.5) && cerca (n[2].tiempo, 1.5), "el siguiente golpe no corta la nota");
+
+    std::vector<Nota> salen;
+    const auto anotar = [&] (const Nota& nota) { salen.push_back (nota); };
+    Reproductor rep;
+    rep.procesar (p, a, 0.0, 0.5, anotar);
+    revisar (salen.size() == 1, "la nota larga se apagó antes");
+    a.pistas[0].mute = true;
+    rep.procesar (p, a, 0.5, 1.0, anotar);
+    rep.procesar (p, a, 1.0, 2.0, anotar);
+    revisar (salen.size() == 2 && ! salen[1].prende && cerca (salen[1].tiempo, 0.5), "Mute no calla la nota larga");
+}
+
 void probarPatron()
 {
     std::puts ("Pasos empacados y vueltas del patrón");
@@ -274,6 +307,7 @@ int main()
     probarPatron();
     probarGroove();
     probarFill();
+    probarLargos();
     probarBloques();
     std::printf ("%s: %d revisiones, %d fallas\n", fallas == 0 ? "TODO BIEN" : "HAY FALLAS", revisiones, fallas);
     return fallas == 0 ? 0 : 1;

@@ -28,8 +28,9 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Botón para borrar toda la cuadrícula de una vez.
 - Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar.
 - Candado por pista: con él cerrado, ni "Nuevo ritmo" ni un género le cambian golpes, swing o dinámica, ni "Nuevos sonidos" su sonido, y el patrón conserva sus compases. Vale para todas las letras y se guarda con el proyecto. "Borrar todo", la biblioteca y la edición a mano no lo toman en cuenta.
-- Sonidos de Omnisphere desde el plugin (30 de diciembre de 2026): él escoge librerías, cada pista tiene flechas para probar sus sonidos y "Nuevos sonidos" le cambia el sonido a las pistas sin candado, todos de una misma librería. El Match de Omnisphere no se puede pedir desde fuera: lo parecido es la librería.
-- Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo y Efecto.
+- Sonidos de Omnisphere desde el plugin (30 de diciembre de 2026): él escoge librerías (siempre salen las 22), cada pista tiene flechas para probar sus sonidos y "Nuevos sonidos" le cambia el sonido a las pistas sin candado, todos de una misma librería. El Match de Omnisphere no se puede pedir desde fuera: lo parecido es la librería.
+- Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo, Efecto y Otro.
+- Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -38,6 +39,7 @@ No los ha confirmado. Pregúntale cuando llegues a cada uno.
 
 - 8 espacios de patrón, de la A a la H, de 1, 2 o 4 compases de 4/4, en pasos de 1/16.
 - Todas mandan la nota 60 (C5 en FL), el tono original del sonido. Se puede cambiar por pista.
+- La nota de Otro dura hasta su siguiente golpe, máximo un compás: los pads y las voces tardan en entrar.
 - Trae 15 géneros como patrones base (en `Resources/generos.json`).
 - Dos modos:
   - **Libre**, el de fábrica: con Play suena el patrón que está en pantalla.
@@ -180,6 +182,7 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - Si la nota se prende y se apaga en la misma muestra, Omnisphere no obedece. Por eso se apaga en otro bloque.
 - Los nombres se escriben igual que en sus archivos `.db`: `&`, `<`, `>`, `"` y `'` van con su número (`&#62;`). Algunos acaban en espacio.
 - Con `n` sonidos en la lista, FL se detiene unos `0.4 + 2.9e-6 × n²` segundos al abrir el proyecto.
+- De Otro (y de Bajo) hay cientos por librería: salen hasta 512 en total si escoge pocas y 128 de cada una si escoge muchas, repartidos entre sus grupos (`gruposDeOtro`). Quedan fuera los que traen su propio ritmo (carpetas con "BPM", unos 5,000) y los 12 "Pseudo Kits".
 - Una lista distinta ocupa otros lugares, pero con más de 512 sonidos se enciman, y la que Omnisphere sigue trayendo le pondría a otra pista un sonido equivocado. Por eso, desde que se hace una lista distinta hasta que él pica "Ya la abrí", el plugin no manda órdenes.
 - Omnisphere a veces enseña el nombre que el sonido trae por dentro (`#Plopmelk Snare`) y no el del archivo (`AV │ Plopmelk Snare`). Es el mismo.
 - Muchos sonidos vienen con el mismo nombre en varias librerías (256 entre Analog Vibes y Electronic Production) y solo cambian de volumen o ajustes. Para "Nuevos sonidos" son el mismo.

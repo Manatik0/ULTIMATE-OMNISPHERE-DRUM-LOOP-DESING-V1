@@ -69,7 +69,7 @@ struct Patron
 
 struct AjustesPista
 {
-    Tipo tipo = Tipo::otro;
+    Tipo tipo = Tipo::kick;
     Dinamica dinamica = Dinamica::plana;
     double swing = 0.0;         // 0 a 60
     int nota = 60;
@@ -260,7 +260,11 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
 
             golpe.fuerza = (float) std::clamp (fuerza, 0.08, 1.0);
             // Un bajo tan corto sonaría cortado: dura un tiempo o hasta su siguiente golpe.
-            golpe.largo = (total > 1 ? 0.3 : ajustes.tipo == Tipo::bajo ? 4.0 : 0.5) * negrasPorPaso;
+            // En Otro van pads y voces, que tardan en entrar: hasta un compás.
+            const double pasos = total > 1 ? 0.3
+                               : ajustes.tipo == Tipo::bajo ? 4.0
+                               : ajustes.tipo == Tipo::otro ? (double) pasosPorCompas : 0.5;
+            golpe.largo = pasos * negrasPorPaso;
             emitir (golpe);
         }
     }
@@ -287,6 +291,10 @@ public:
         for (int pista = 0; pista < numPistas; ++pista)
         {
             auto& voz = voces[(std::size_t) pista];
+
+            // Las notas largas se callan en cuanto le pone Mute.
+            if (a.pistas[(std::size_t) pista].mute)
+                apagar (voz, pista, inicio, emitir);
 
             golpes (patron, a, pista, inicio, fin, [&] (const Golpe& golpe)
             {
