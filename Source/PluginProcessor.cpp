@@ -369,6 +369,12 @@ OchoProcessor::Foto OchoProcessor::tomarFoto() const
     foto.numPasos = patron.numPasos;
     foto.lleno = true;
 
+    for (size_t i = 0; i < foto.swing.size(); ++i)
+    {
+        foto.swing[i] = valor (pSwing[i]);
+        foto.dinamica[i] = valor (pDinamica[i]);
+    }
+
     for (size_t i = 0; i < foto.pasos.size(); ++i)
         for (size_t s = 0; s < foto.pasos[i].size(); ++s)
             foto.pasos[i][s] = patron.pasos[i][s];
@@ -434,6 +440,14 @@ void OchoProcessor::deshacer()
         // Enseña el patrón que regresa, por si ya estaba viendo otro.
         seguido = -1;
         ponerParametro ("patron", (float) anterior.patron);
+
+        if (anterior.regresaAjustes)
+            for (int i = 0; i < numPistas; ++i)
+            {
+                ponerParametro (id ("swing", i), anterior.swing[(size_t) i]);
+                ponerParametro (id ("dinamica", i), anterior.dinamica[(size_t) i]);
+            }
+
         ponerFoto (anterior, anterior.patron);
     }
 }
@@ -587,7 +601,8 @@ juce::String OchoProcessor::cargarDeBiblioteca (const juce::File& archivo)
         return sinPista.isEmpty() ? txt ("Ese patrón está vacío: ") + nombre
                                   : txt ("No se cargó. No tienes pista para: ") + sinPista.joinIntoString (", ");
 
-    const auto anterior = tomarFoto();
+    auto anterior = tomarFoto();
+    anterior.regresaAjustes = true;
     guardarEnHistorial (anterior);
 
     for (const auto& ajuste : cambian)
@@ -696,12 +711,13 @@ OchoProcessor::Foto OchoProcessor::armarGenero (int indice, bool conAjustes, juc
 juce::String OchoProcessor::cargarGenero (int indice)
 {
     juce::StringArray sinPista;
+    auto anterior = tomarFoto();        // antes de que el género mueva las perillas
+    anterior.regresaAjustes = true;
     const auto nueva = armarGenero (indice, true, sinPista);
 
     if (! nueva.lleno)
         return txt ("No se pudo leer el género.");
 
-    const auto anterior = tomarFoto();
     guardarEnHistorial (anterior);
     generoElegido = indice;
     ponerFoto (nueva, anterior.patron);
@@ -729,12 +745,13 @@ juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
     const bool cualquiera = generoElegido < 0;
     const int indice = cualquiera ? azar.nextInt (juce::jmax (1, nombresDeGeneros().size())) : generoElegido.load();
     juce::StringArray sinPista;
+    auto anterior = tomarFoto();        // antes de que el género mueva las perillas
+    anterior.regresaAjustes = cualquiera;
     const auto base = armarGenero (indice, cualquiera, sinPista);
 
     if (! base.lleno)
         return txt ("No se pudo leer el género.");
 
-    const auto anterior = tomarFoto();
     auto nueva = base;
     nueva.numPasos = anterior.numPasos;
 

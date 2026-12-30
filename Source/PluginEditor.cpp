@@ -573,6 +573,7 @@ public:
         {
             panel.setVisible (false);
             ocho.deshacer();
+            mensaje.clear();        // hablaba de lo que se acaba de quitar
             ponerAlDia();
         };
         addAndMakeVisible (deshacer);
@@ -987,7 +988,7 @@ private:
             if (opcion == 1)      ocho.copiarPatron();
             else if (opcion == 2) ocho.pegarPatron();
             else if (opcion == 3) ocho.limpiarPatron();
-            else                  ocho.deshacer();
+            else                  { ocho.deshacer(); mensaje.clear(); }
         });
     }
 

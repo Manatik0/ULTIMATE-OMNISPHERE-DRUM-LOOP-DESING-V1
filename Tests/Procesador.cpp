@@ -379,6 +379,59 @@ void probarBiblioteca (const juce::File& carpeta)
     lugar.deleteRecursively();
 }
 
+// Deshacer regresa swing y dinamica solo si lo que se deshace los cambio.
+void probarDeshacerAjustes (const juce::File& carpeta)
+{
+    const auto lugar = carpeta.getChildFile ("biblioteca-de-prueba");
+    lugar.deleteRecursively();
+    OchoProcessor ocho;
+    ocho.carpetaDePatrones = lugar;
+    juce::Random azar (3);
+    const auto numero = [&] (const juce::String& p) { return ocho.parametros.getRawParameterValue (p)->load(); };
+    const auto perillas = [&] (float swing, float dinamica)
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            poner (ocho, OchoProcessor::id ("swing", i).toRawUTF8(), swing);
+            poner (ocho, OchoProcessor::id ("dinamica", i).toRawUTF8(), dinamica);
+        }
+    };
+    const auto siguen = [&] (float swing, float dinamica, const juce::String& que)
+    {
+        for (int i = 0; i < 8; ++i)
+            revisar (std::abs (numero (OchoProcessor::id ("swing", i)) - swing) < 0.01f
+                     && std::abs (numero (OchoProcessor::id ("dinamica", i)) - dinamica) < 0.01f, que);
+    };
+
+    ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Lo-fi"));
+    ocho.guardarEnBiblioteca ("Uno");
+    const auto archivos = ocho.patronesGuardados();
+    revisar (archivos.size() == 1, "no guardo para probar Deshacer");
+
+    perillas (13.0f, 2.0f);
+    ocho.cargarDeBiblioteca (archivos[0]);
+    revisar (std::abs (numero ("swing1") - 13.0f) > 1.0f, "la prueba no cambia el swing");
+    ocho.deshacer();
+    siguen (13.0f, 2.0f, "Deshacer no regresa las perillas tras la biblioteca");
+
+    ocho.cargarGenero (ocho.nombresDeGeneros().indexOf ("Trap"));
+    ocho.deshacer();
+    siguen (13.0f, 2.0f, "Deshacer no regresa las perillas tras el genero");
+
+    ocho.elegirCualquierGenero();
+    ocho.nuevoRitmo (azar);
+    ocho.nuevoRitmo (azar);
+    ocho.deshacer();
+    ocho.deshacer();
+    siguen (13.0f, 2.0f, "Deshacer no regresa las perillas tras Nuevo ritmo");
+
+    ocho.limpiarPatron();
+    perillas (50.0f, 4.0f);
+    ocho.deshacer();
+    siguen (50.0f, 4.0f, "Deshacer un borrado movio las perillas");
+    lugar.deleteRecursively();
+}
+
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -583,6 +636,7 @@ int main (int argc, char* argv[])
 
     std::cout << "Biblioteca" << std::endl;
     probarBiblioteca (carpeta);
+    probarDeshacerAjustes (carpeta);
 
     {
         // Una nota por tiempo, canales 1 a 8: lo que espera OchoHost.

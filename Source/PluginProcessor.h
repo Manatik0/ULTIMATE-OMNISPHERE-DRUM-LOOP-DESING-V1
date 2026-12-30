@@ -104,6 +104,8 @@ private:
         int numPasos = 32;
         int patron = 0;
         bool lleno = false;
+        std::array<float, motor::numPistas> swing {}, dinamica {};
+        bool regresaAjustes = false;    // Deshacer las pone solo si lo que se hizo las cambió
     };
 
     Foto tomarFoto() const;
