@@ -68,6 +68,12 @@ public:
     int numGeneroElegido() const                { return generoElegido; }   // -1 = cualquiera
     void elegirCualquierGenero();
 
+    // Biblioteca: un archivo JSON por patrón, para usarlo en otra rola. Regresan el
+    // mensaje para el usuario.
+    juce::Array<juce::File> patronesGuardados() const;
+    juce::String guardarEnBiblioteca (const juce::String& nombre);
+    juce::String cargarDeBiblioteca (const juce::File& archivo);
+
     void copiarPatron();
     void pegarPatron();
     void limpiarPatron();
@@ -78,6 +84,7 @@ public:
 
     juce::AudioProcessorValueTreeState parametros;
     std::array<motor::Patron, numPatrones> patrones;
+    juce::File carpetaDePatrones;
 
     std::atomic<int> pasoActual { -1 };         // -1 = detenido
     std::atomic<int> patronSonando { -1 };

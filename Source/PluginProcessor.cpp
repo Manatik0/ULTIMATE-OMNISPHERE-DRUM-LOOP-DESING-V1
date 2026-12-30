@@ -104,6 +104,8 @@ OchoProcessor::OchoProcessor()
     }
 
     entrada.ensureSize (4096);
+    carpetaDePatrones = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                            .getChildFile ("Ultimate Omni Drum Design").getChildFile ("Patrones");
 }
 
 bool OchoProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -434,6 +436,173 @@ void OchoProcessor::deshacer()
         ponerParametro ("patron", (float) anterior.patron);
         ponerFoto (anterior, anterior.patron);
     }
+}
+
+//==============================================================================
+juce::Array<juce::File> OchoProcessor::patronesGuardados() const
+{
+    auto archivos = carpetaDePatrones.findChildFiles (juce::File::findFiles, false, "*.json");
+    std::sort (archivos.begin(), archivos.end(), [] (const juce::File& a, const juce::File& b)
+    {
+        return a.getFileNameWithoutExtension().compareNatural (b.getFileNameWithoutExtension()) < 0;
+    });
+    return archivos;
+}
+
+juce::String OchoProcessor::guardarEnBiblioteca (const juce::String& nombre)
+{
+    const auto limpio = juce::File::createLegalFileName (nombre.trim()).trim();
+
+    if (limpio.isEmpty())
+        return txt ("Escribe un nombre para guardarlo.");
+
+    const auto foto = tomarFoto();
+    juce::Array<juce::var> pistas;
+
+    for (int i = 0; i < numPistas; ++i)
+    {
+        juce::Array<juce::var> pasos;
+
+        for (int s = 0; s < foto.numPasos; ++s)
+        {
+            const auto paso = motor::Paso::desempacar (foto.pasos[(size_t) i][(size_t) s]);
+
+            if (! paso.prendido)
+                continue;
+
+            auto* objeto = new juce::DynamicObject();
+            objeto->setProperty ("paso", s + 1);
+            objeto->setProperty ("fuerza", paso.fuerza);
+            objeto->setProperty ("probabilidad", paso.probabilidad);
+            objeto->setProperty ("redoble", (int) paso.redoble);
+            pasos.add (juce::var (objeto));
+        }
+
+        if (pasos.isEmpty())
+            continue;
+
+        auto* pista = new juce::DynamicObject();
+        pista->setProperty ("nombre", nombreDePista (i));
+        pista->setProperty ("tipo", nombresDeTipos()[(int) tipoDePista (i)]);
+        pista->setProperty ("numero", i + 1);
+        pista->setProperty ("swing", juce::roundToInt (valor (pSwing[(size_t) i])));
+        pista->setProperty ("dinamica", nombresDeDinamicas()[(int) valor (pDinamica[(size_t) i])]);
+        pista->setProperty ("pasos", pasos);
+        pistas.add (juce::var (pista));
+    }
+
+    if (pistas.isEmpty())
+        return txt ("El patrón está vacío: no hay nada que guardar.");
+
+    auto* raiz = new juce::DynamicObject();
+    const juce::var contenido (raiz);
+    raiz->setProperty ("version", 1);
+    raiz->setProperty ("compases", foto.numPasos / motor::pasosPorCompas);
+    raiz->setProperty ("pistas", pistas);
+
+    // Si ya hay uno con ese nombre, se guarda aparte: nunca encima.
+    const auto archivo = carpetaDePatrones.getChildFile (limpio + ".json").getNonexistentSibling();
+
+    if (carpetaDePatrones.createDirectory().failed() || ! archivo.replaceWithText (juce::JSON::toString (contenido)))
+        return txt ("No se pudo guardar en ") + carpetaDePatrones.getFullPathName();
+
+    return txt ("Guardado en la biblioteca: ") + archivo.getFileNameWithoutExtension();
+}
+
+juce::String OchoProcessor::cargarDeBiblioteca (const juce::File& archivo)
+{
+    const auto nombre = archivo.getFileNameWithoutExtension();
+    const auto contenido = archivo.getSize() < 1024 * 1024 ? juce::JSON::parse (archivo.loadFileAsString()) : juce::var();
+    const int compases = contenido["compases"];
+    const auto* pistas = contenido["pistas"].getArray();
+
+    if (pistas == nullptr || (compases != 1 && compases != 2 && compases != 4))
+        return txt ("No se pudo leer: ") + nombre;
+
+    struct Ajuste { int pista; float swing; int dinamica; };
+    Foto nueva;
+    nueva.numPasos = compases * motor::pasosPorCompas;
+    std::vector<Ajuste> cambian;
+    std::array<bool, motor::numPistas> usadas {};
+    juce::StringArray sinPista;
+    bool hayGolpes = false;
+
+    // Primero las que siguen en su lugar; luego las demás buscan otra de su tipo.
+    std::vector<int> destinos ((size_t) pistas->size(), -1);
+
+    for (const bool enSuLugar : { true, false })
+        for (int n = 0; n < pistas->size(); ++n)
+        {
+            const auto& guardada = pistas->getReference (n);
+            const int tipo = nombresDeTipos().indexOf (guardada["tipo"].toString());
+
+            for (int i = 0; i < numPistas && destinos[(size_t) n] < 0; ++i)
+            {
+                const bool mismoLugar = (int) guardada["numero"] == i + 1;
+                // "Otro" no dice qué sonido es: solo vale en su mismo lugar.
+                if (! usadas[(size_t) i] && (int) tipoDePista (i) == tipo && (mismoLugar || (! enSuLugar && tipo > 0)))
+                {
+                    destinos[(size_t) n] = i;
+                    usadas[(size_t) i] = true;
+                }
+            }
+        }
+
+    for (int n = 0; n < pistas->size(); ++n)
+    {
+        const auto& guardada = pistas->getReference (n);
+        const auto* pasos = guardada["pasos"].getArray();
+        const int destino = destinos[(size_t) n];
+
+        if (pasos == nullptr)
+            continue;
+
+        if (destino < 0)
+        {
+            sinPista.add (guardada["nombre"].toString());
+            continue;
+        }
+
+        for (const auto& guardado : *pasos)
+        {
+            const int s = (int) guardado["paso"] - 1;
+
+            if (s < 0 || s >= nueva.numPasos)
+                continue;
+
+            motor::Paso paso;
+            paso.prendido = true;
+            paso.fuerza = juce::jlimit (5, 100, (int) guardado["fuerza"]);
+            paso.probabilidad = juce::jlimit (0, 100, (int) guardado["probabilidad"]);
+            paso.redoble = (motor::Redoble) juce::jlimit (0, 2, (int) guardado["redoble"]);
+            nueva.pasos[(size_t) destino][(size_t) s] = paso.empacar();
+            hayGolpes = true;
+        }
+
+        cambian.push_back ({ destino, juce::jlimit (0.0f, 60.0f, (float) (double) guardada["swing"]),
+                             juce::jmax (0, nombresDeDinamicas().indexOf (guardada["dinamica"].toString())) });
+    }
+
+    if (! hayGolpes)
+        return sinPista.isEmpty() ? txt ("Ese patrón está vacío: ") + nombre
+                                  : txt ("No se cargó. No tienes pista para: ") + sinPista.joinIntoString (", ");
+
+    const auto anterior = tomarFoto();
+    guardarEnHistorial (anterior);
+
+    for (const auto& ajuste : cambian)
+    {
+        ponerParametro (id ("swing", ajuste.pista), ajuste.swing);
+        ponerParametro (id ("dinamica", ajuste.pista), (float) ajuste.dinamica);
+    }
+
+    ponerFoto (nueva, anterior.patron);
+    auto mensaje = nombre + txt (" en el patrón ") + juce::String::charToString ((juce::juce_wchar) ('A' + anterior.patron)) + ".";
+
+    if (! sinPista.isEmpty())
+        mensaje += txt (" Se quedó sin pista: ") + sinPista.joinIntoString (", ") + ".";
+
+    return mensaje;
 }
 
 //==============================================================================

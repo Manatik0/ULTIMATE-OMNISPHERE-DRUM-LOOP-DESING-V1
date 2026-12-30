@@ -150,7 +150,7 @@ Motor:
 Guardado:
 - Las perillas son parámetros (`AudioProcessorValueTreeState`) para poder automatizarlas en FL: patrón, modo, humano, fill y, por pista, swing, dinámica y mute.
 - Los pasos van en `getStateInformation` con número de versión. Al editar la cuadrícula avisa con `updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true))`.
-- Biblioteca: un JSON por patrón en `Documentos\Ocho\Patrones`, a la vista.
+- Biblioteca: un JSON por patrón en `Documentos\Ultimate Omni Drum Design\Patrones`, a la vista. Guarda también el swing y la dinámica de cada pista, y al cargar busca la pista por su tipo.
 
 ## Groove
 

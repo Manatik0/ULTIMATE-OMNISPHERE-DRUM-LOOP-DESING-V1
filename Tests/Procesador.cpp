@@ -312,6 +312,73 @@ void probarSeguir()
     revisar (parametro() == 2, "Libre tocaria otro patron");
 }
 
+void probarBiblioteca (const juce::File& carpeta)
+{
+    const auto lugar = carpeta.getChildFile ("biblioteca-de-prueba");
+    lugar.deleteRecursively();
+    OchoProcessor uno, otro;
+    uno.carpetaDePatrones = otro.carpetaDePatrones = lugar;
+    revisar (uno.patronesGuardados().isEmpty(), "la biblioteca no empieza vacia");
+    uno.guardarEnBiblioteca ("Vacio");
+    revisar (uno.patronesGuardados().isEmpty(), "guardo un patron vacio");
+
+    uno.cargarGenero (uno.nombresDeGeneros().indexOf ("Trap"));
+    uno.patrones[0].numPasos = 64;
+    uno.patrones[0].escribir (1, 63, { true, 45, 50, motor::Redoble::tresillo });
+    poner (uno, "swing4", 35.0f);
+    poner (uno, "dinamica1", 2.0f);
+    uno.guardarEnBiblioteca (txt ("Ni\xc3\xb1o: 1/2"));
+    uno.guardarEnBiblioteca (txt ("Ni\xc3\xb1o: 1/2"));
+    uno.guardarEnBiblioteca ("   ");
+    auto archivos = uno.patronesGuardados();
+    revisar (archivos.size() == 2, "repetir el nombre debe guardar otro, no encimar");
+
+    if (archivos.isEmpty())
+        return;
+
+    const auto iguales = [] (OchoProcessor& a, size_t pa, OchoProcessor& b, size_t pb)
+    {
+        for (int i = 0; i < 8; ++i)
+            for (int s = 0; s < 64; ++s)
+                if (a.patrones[pa].leer (i, s).empacar() != b.patrones[pb].leer (i, s).empacar() && (a.patrones[pa].leer (i, s).prendido || b.patrones[pb].leer (i, s).prendido))
+                    return false;
+        return a.patrones[pa].numPasos == b.patrones[pb].numPasos;
+    };
+    const auto numero = [] (OchoProcessor& o, const char* p) { return o.parametros.getRawParameterValue (p)->load(); };
+
+    // En otra rola, en el patron C, sin tocar el A.
+    poner (otro, "patron", 2.0f);
+    otro.patrones[0].escribir (0, 3, { true, 80, 100, motor::Redoble::ninguno });
+    otro.cargarDeBiblioteca (archivos[0]);
+    revisar (iguales (uno, 0, otro, 2), "el patron no regresa igual");
+    revisar (std::abs (numero (otro, "swing4") - 35.0f) < 0.6f && std::abs (numero (otro, "dinamica1") - 2.0f) < 0.1f, "swing o dinamica no regresan");
+    revisar (otro.patrones[0].leer (0, 3).prendido, "cargar toco otro patron");
+    otro.deshacer();
+    revisar (! otro.patrones[2].leer (0, 0).prendido, "Deshacer no quita lo cargado");
+
+    // Con las pistas en otro orden, cada sonido busca la de su tipo.
+    OchoProcessor revuelto;
+    revuelto.cambiarTipo (0, motor::Tipo::snare);
+    revuelto.cambiarTipo (1, motor::Tipo::kick);
+    revuelto.cambiarTipo (3, motor::Tipo::otro);
+    const auto mensaje = revuelto.cargarDeBiblioteca (archivos[0]);
+    revisar (revuelto.patrones[0].leer (0, 63).prendido && revuelto.patrones[0].leer (1, 0).prendido, "no busco la pista por tipo");
+    revisar (mensaje.contains ("Closed Hat"), "no avisa que falta pista");
+
+    // Archivos rotos: no truenan ni borran lo que hay.
+    const auto roto = lugar.getChildFile ("roto.json");
+    for (const char* texto : { "", "hola", "{}", "{\"compases\":3,\"pistas\":[]}", "{\"compases\":1,\"pistas\":[5,{\"tipo\":\"Kick\",\"numero\":1,\"pasos\":[{\"paso\":-4},{\"paso\":99999},7]}]}" })
+    {
+        roto.replaceWithText (texto);
+        const auto antes = revuelto.patrones[0].leer (1, 0).empacar();
+        revuelto.cargarDeBiblioteca (roto);
+        revisar (revuelto.patrones[0].leer (1, 0).empacar() == antes, "un archivo roto cambio el patron");
+    }
+
+    foto (otro, carpeta.getChildFile ("biblioteca.png"));
+    lugar.deleteRecursively();
+}
+
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -513,6 +580,9 @@ int main (int argc, char* argv[])
 
     std::cout << "Cancion: la pantalla sigue la rola" << std::endl;
     probarSeguir();
+
+    std::cout << "Biblioteca" << std::endl;
+    probarBiblioteca (carpeta);
 
     {
         // Una nota por tiempo, canales 1 a 8: lo que espera OchoHost.

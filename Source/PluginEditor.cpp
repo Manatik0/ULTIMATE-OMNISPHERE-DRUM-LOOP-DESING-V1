@@ -231,6 +231,78 @@ private:
 };
 
 //==============================================================================
+class PanelDeGuardar final : public juce::Component
+{
+public:
+    PanelDeGuardar()
+    {
+        nombre.setFont (letra (15.0f));
+        nombre.setInputRestrictions (60);
+        nombre.setColour (juce::TextEditor::backgroundColourId, color::hueco);
+        nombre.setColour (juce::TextEditor::textColourId, color::texto);
+        nombre.setColour (juce::TextEditor::outlineColourId, color::borde);
+        nombre.setColour (juce::TextEditor::focusedOutlineColourId, color::acento);
+        nombre.onReturnKey = [this] { aceptar(); };
+        nombre.onEscapeKey = [this] { setVisible (false); };
+        guardar.setButtonText ("Guardar");
+        guardar.onClick = [this] { aceptar(); };
+        cancelar.setButtonText ("Cancelar");
+        cancelar.onClick = [this] { setVisible (false); };
+        addAndMakeVisible (nombre);
+        addAndMakeVisible (guardar);
+        addAndMakeVisible (cancelar);
+        setSize (320, 126);
+    }
+
+    std::function<void (const juce::String&)> alGuardar;
+
+    void abrir (const juce::String& sugerido)
+    {
+        nombre.setText (sugerido, false);
+        setVisible (true);
+        toFront (false);
+
+        if (isShowing())
+            nombre.grabKeyboardFocus();
+
+        nombre.selectAll();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (color::panel);
+        g.fillRoundedRectangle (area, 10.0f);
+        g.setColour (color::acento);
+        g.drawRoundedRectangle (area, 10.0f, 1.5f);
+        g.setFont (letra (15.0f, true));
+        g.drawText (txt ("Guardar en la biblioteca"), 14, 8, 290, 24, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        nombre.setBounds (14, 40, 292, 30);
+        cancelar.setBounds (128, 84, 84, 28);
+        guardar.setBounds (222, 84, 84, 28);
+    }
+
+private:
+    void aceptar()
+    {
+        if (nombre.getText().trim().isEmpty())
+            return;
+
+        setVisible (false);
+
+        if (alGuardar != nullptr)
+            alGuardar (nombre.getText());
+    }
+
+    juce::TextEditor nombre;
+    juce::TextButton guardar, cancelar;
+};
+
+//==============================================================================
 class Cuadricula final : public juce::Component
 {
 public:
@@ -505,6 +577,11 @@ public:
         };
         addAndMakeVisible (deshacer);
 
+        biblioteca.setButtonText ("Biblioteca");
+        biblioteca.setTooltip (txt ("Guarda este patrón o carga uno que ya guardaste"));
+        biblioteca.onClick = [this] { menuDeBiblioteca(); };
+        addAndMakeVisible (biblioteca);
+
         perilla (humano, "humano", enlaceHumano, color::acento);
         humano.setTooltip (txt ("Mueve un poco el tiempo y la fuerza de cada golpe"));
 
@@ -552,7 +629,7 @@ public:
             addAndMakeVisible (fila.dinamica);
         }
 
-        cuadricula.alTocar = [this] { panel.setVisible (false); };
+        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); };
         cuadricula.alClicDerecho = [this] (int pista, int paso, juce::Rectangle<int> celda)
         {
             celda += cuadricula.getPosition();
@@ -563,6 +640,8 @@ public:
         };
         addAndMakeVisible (cuadricula);
         addChildComponent (panel);
+        addChildComponent (guardarPatron);
+        guardarPatron.alGuardar = [this] (const juce::String& nombre) { decir (ocho.guardarEnBiblioteca (nombre)); };
 
         setSize (ancho, alto);
         ponerAlDia();
@@ -630,7 +709,7 @@ public:
         g.setFont (letra (14.0f));
         g.drawText (mensaje.isEmpty() ? txt ("Clic: prende o apaga.   Arrastrar: pinta.   Rueda: fuerza.   Clic derecho: fuerza, probabilidad y redoble.")
                                       : mensaje,
-                    18, rejillaY + numPistas * filaAlto + 12, 900, 30, juce::Justification::centredLeft);
+                    18, rejillaY + numPistas * filaAlto + 12, 772, 30, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -645,6 +724,8 @@ public:
         nuevo.setBounds (730, 26, 108, 34);
         fill.setBounds (846, 26, 62, 34);
         humano.setBounds (920, 22, 46, 46);
+        biblioteca.setBounds (806, rejillaY + numPistas * filaAlto + 12, 118, 30);
+        guardarPatron.setTopLeftPosition (806 + 118 - guardarPatron.getWidth(), rejillaY + numPistas * filaAlto + 6 - guardarPatron.getHeight());
         deshacer.setBounds (936, rejillaY + numPistas * filaAlto + 12, 118, 30);
         borrar.setBounds (1066, rejillaY + numPistas * filaAlto + 12, 118, 30);
         modo[0].setBounds (1000, 26, 88, 34);
@@ -752,7 +833,7 @@ private:
 
         const int sonando = ocho.patronSonando;
 
-        if (sonando == seccionVista || cuadricula.estaPintando() || panel.isVisible() || menuAbierto)
+        if (sonando == seccionVista || cuadricula.estaPintando() || panel.isVisible() || guardarPatron.isVisible() || menuAbierto)
             return;
 
         seccionVista = sonando;
@@ -776,6 +857,7 @@ private:
         {
             elegidoVisto = elegido;
             panel.setVisible (false);
+            guardarPatron.setVisible (false);
         }
 
         for (int i = 0; i < OchoProcessor::numPatrones; ++i)
@@ -859,6 +941,38 @@ private:
         });
     }
 
+    void menuDeBiblioteca()
+    {
+        panel.setVisible (false);
+        guardarPatron.setVisible (false);
+        const auto archivos = ocho.patronesGuardados();
+        juce::PopupMenu menu;
+        menu.addItem (1, txt ("Guardar este patrón..."));
+        menu.addItem (2, "Abrir la carpeta", ocho.carpetaDePatrones.isDirectory());
+        menu.addSectionHeader (archivos.isEmpty() ? txt ("Todavía no hay patrones guardados") : txt ("Cargar en el patrón en pantalla"));
+
+        for (int i = 0; i < archivos.size(); ++i)
+            menu.addItem (100 + i, archivos[i].getFileNameWithoutExtension());
+
+        mostrar (menu, biblioteca, [this, archivos] (int opcion)
+        {
+            if (opcion == 1)
+            {
+                const int numGenero = ocho.numGeneroElegido();
+                guardarPatron.abrir (numGenero < 0 ? juce::String ("Mi ritmo") : ocho.nombresDeGeneros()[numGenero]);
+            }
+            else if (opcion == 2)
+            {
+                ocho.carpetaDePatrones.startAsProcess();
+            }
+            else
+            {
+                cuadricula.pagina = 0;
+                decir (ocho.cargarDeBiblioteca (archivos[opcion - 100]));
+            }
+        });
+    }
+
     void menuDePatron (int numero)
     {
         juce::PopupMenu menu;
@@ -915,12 +1029,13 @@ private:
     std::array<BotonConMenu, OchoProcessor::numPatrones> patrones;
     std::array<juce::TextButton, 3> compases;
     std::array<juce::TextButton, 2> paginas, modo;
-    juce::TextButton genero, nuevo, fill, borrar, deshacer;
+    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca;
     juce::Slider humano;
     std::unique_ptr<Estado::SliderAttachment> enlaceHumano;
     std::array<Fila, numPistas> filas;
     Cuadricula cuadricula;
     PanelDePaso panel;
+    PanelDeGuardar guardarPatron;
     juce::ParameterAttachment enlacePatron, enlaceModo;
     juce::TooltipWindow ayudas { this, 700 };
     juce::String mensaje;
