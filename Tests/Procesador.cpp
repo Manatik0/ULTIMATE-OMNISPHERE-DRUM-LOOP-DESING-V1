@@ -235,6 +235,83 @@ void probarClics (const juce::File& archivo)
     revisar (cuantos() == antes && ! deshacer->isEnabled(), "Deshacer no regresa la cuadricula");
 }
 
+// En Cancion la cuadricula sigue al patron que suena, sin mover el parametro.
+void probarSeguir()
+{
+    OchoProcessor ocho;
+    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+    auto* rejilla = buscarCuadricula (*ventana);
+    juce::TextButton* letras[8] = {};
+    for (int i = 0; i < 8; ++i)
+        letras[i] = buscarBoton (*ventana, juce::String::charToString ((juce::juce_wchar) ('A' + i)));
+    auto* libre = buscarBoton (*ventana, "Libre");
+    revisar (rejilla != nullptr && libre != nullptr && letras[0] != nullptr && letras[7] != nullptr, "faltan botones para seguir");
+
+    if (rejilla == nullptr || libre == nullptr || letras[0] == nullptr || letras[7] == nullptr)
+        return;
+
+    const auto suena = [&] (int patron)
+    {
+        ocho.patronSonando = patron;
+        juce::Thread::sleep (80);
+        juce::Timer::callPendingTimersSynchronously();
+    };
+    const auto seVe = [&] (int patron, const juce::String& que)
+    {
+        bool bien = ocho.numPatronEnPantalla() == patron;
+        for (int i = 0; i < 8; ++i)
+            bien = bien && letras[i]->getToggleState() == (i == patron);
+        revisar (bien, que);
+    };
+    const auto parametro = [&] { return (int) ocho.parametros.getRawParameterValue ("patron")->load(); };
+    const auto clic = [&] (int paso)
+    {
+        const auto donde = juce::Point<float> (((float) paso + 0.5f) * 812.0f / 32.0f, 26.5f);
+        const auto ahora = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), donde, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rejilla, rejilla, ahora, donde, ahora, 1, false);
+    };
+
+    suena (2);
+    seVe (0, "en Libre no debe seguir");
+    suena (-1);
+
+    poner (ocho, "modo", 1.0f);
+    suena (2);
+    seVe (2, "no siguio al C");
+    revisar (parametro() == 0, "seguir movio el parametro");
+
+    rejilla->mouseDown (clic (5));
+    suena (3);
+    seVe (2, "cambio a medio pintar");
+    rejilla->mouseUp (clic (5));
+    revisar (ocho.patrones[2].leer (0, 5).prendido && ! ocho.patrones[0].leer (0, 5).prendido && ! ocho.patrones[3].leer (0, 5).prendido,
+             "pinto en otro patron");
+    suena (3);
+    seVe (3, "no alcanzo a la seccion al soltar");
+
+    letras[0]->onClick();
+    seVe (0, "el clic no regresa al A");
+    suena (3);
+    seVe (0, "le quito de la vista el que escogio");
+    suena (7);
+    seVe (7, "no siguio a la seccion nueva");
+    suena (-1);
+    seVe (7, "con Stop debe quedarse en el ultimo");
+
+    ocho.patrones[7].escribir (0, 0, { true, 80, 100, motor::Redoble::ninguno });
+    ocho.limpiarPatron();
+    revisar (! ocho.patrones[7].leer (0, 0).prendido && ocho.patrones[2].leer (0, 5).prendido, "borro otro patron");
+    ocho.deshacer();
+    seVe (7, "Deshacer no ensena el que regreso");
+    revisar (ocho.patrones[7].leer (0, 0).prendido, "Deshacer no lo regreso");
+
+    suena (2);
+    libre->onClick();
+    seVe (2, "al pasar a Libre brinco de patron");
+    revisar (parametro() == 2, "Libre tocaria otro patron");
+}
+
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -433,6 +510,9 @@ int main (int argc, char* argv[])
 
     std::cout << "Clics en la cuadricula" << std::endl;
     probarClics (carpeta.getChildFile ("panel.png"));
+
+    std::cout << "Cancion: la pantalla sigue la rola" << std::endl;
+    probarSeguir();
 
     {
         // Una nota por tiempo, canales 1 a 8: lo que espera OchoHost.

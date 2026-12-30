@@ -49,7 +49,10 @@ public:
     static const juce::StringArray& nombresDeDinamicas();
 
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---
-    motor::Patron& patronElegido()                              { return patrones[(size_t) numPatronElegido()]; }
+    // En modo Canción la ventana sigue al que suena, sin mover el parámetro "patron":
+    // si lo moviera, FL grabaría automatización y marcaría cambios con solo dar Play.
+    motor::Patron& patronEnPantalla()                           { return patrones[(size_t) numPatronEnPantalla()]; }
+    int numPatronEnPantalla() const                             { return seguido >= 0 ? seguido.load() : numPatronElegido(); }
     int numPatronElegido() const                                { return juce::jlimit (0, numPatrones - 1, (int) valor (pPatron)); }
 
     juce::String nombreDePista (int pista) const;
@@ -78,6 +81,7 @@ public:
 
     std::atomic<int> pasoActual { -1 };         // -1 = detenido
     std::atomic<int> patronSonando { -1 };
+    std::atomic<int> seguido { -1 };            // el que la ventana sigue en Canción; -1 = el escogido
     std::atomic<bool> pedirFill { false };      // lo prende el botón
     std::atomic<bool> fillPendiente { false };
     std::atomic<int> cambios { 0 };             // sube con cada cambio que la ventana debe pintar

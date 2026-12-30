@@ -178,7 +178,7 @@ public:
     {
         pista = nuevaPista;
         paso = nuevoPaso;
-        patron = ocho.numPatronElegido();
+        patron = ocho.numPatronEnPantalla();
         const auto p = ocho.patrones[(size_t) patron].leer (pista, paso);
         fuerza.setValue (p.fuerza, juce::dontSendNotification);
         probabilidad.setValue (p.probabilidad, juce::dontSendNotification);
@@ -238,16 +238,17 @@ public:
 
     std::function<void (int, int, juce::Rectangle<int>)> alClicDerecho;
     std::function<void()> alTocar;
+    bool estaPintando() const   { return pintando; }
     int pagina = 0;         // solo con 4 compases: 0 = 1 y 2, 1 = 3 y 4
 
-    int pasosVisibles() const   { return juce::jmin (32, ocho.patronElegido().numPasos.load()); }
-    int primerPaso() const      { return ocho.patronElegido().numPasos > 32 ? pagina * 32 : 0; }
+    int pasosVisibles() const   { return juce::jmin (32, ocho.patronEnPantalla().numPasos.load()); }
+    int primerPaso() const      { return ocho.patronEnPantalla().numPasos > 32 ? pagina * 32 : 0; }
 
     void paint (juce::Graphics& g) override
     {
-        const auto& patron = ocho.patronElegido();
+        const auto& patron = ocho.patronEnPantalla();
         const int visibles = pasosVisibles(), primero = primerPaso();
-        const int sonando = ocho.patronSonando == ocho.numPatronElegido() ? ocho.pasoActual.load() - primero : -1;
+        const int sonando = ocho.patronSonando == ocho.numPatronEnPantalla() ? ocho.pasoActual.load() - primero : -1;
 
         for (int columna = 0; columna < visibles; ++columna)
         {
@@ -274,7 +275,7 @@ public:
             return;
 
         const int paso = primerPaso() + columna;
-        auto valor = ocho.patronElegido().leer (pista, paso);
+        auto valor = ocho.patronEnPantalla().leer (pista, paso);
 
         if (e.mods.isPopupMenu())
         {
@@ -332,7 +333,7 @@ public:
         if (rueda.deltaY == 0.0f || ! encontrar (e.getPosition(), pista, columna))
             return;
 
-        auto& patron = ocho.patronElegido();
+        auto& patron = ocho.patronEnPantalla();
         auto paso = patron.leer (pista, primerPaso() + columna);
 
         if (paso.prendido)
@@ -363,7 +364,7 @@ private:
 
     void poner (int pista, int paso, bool prendido)
     {
-        auto& patron = ocho.patronElegido();
+        auto& patron = ocho.patronEnPantalla();
 
         if (patron.leer (pista, paso).prendido != prendido)
         {
@@ -431,8 +432,8 @@ class Interfaz final : public juce::Component,
 public:
     explicit Interfaz (OchoProcessor& o)
         : ocho (o), cuadricula (o), panel (o),
-          enlacePatron (*o.parametros.getParameter ("patron"), [this] (float) { ponerAlDia(); }),
-          enlaceModo (*o.parametros.getParameter ("modo"), [this] (float) { ponerAlDia(); })
+          enlacePatron (*o.parametros.getParameter ("patron"), [this] (float) { dejarDeSeguir(); }),
+          enlaceModo (*o.parametros.getParameter ("modo"), [this] (float) { dejarDeSeguir(); })
     {
         setLookAndFeel (&estilo);
 
@@ -441,8 +442,8 @@ public:
             auto& boton = patrones[(size_t) i];
             boton.setButtonText (juce::String::charToString ((juce::juce_wchar) ('A' + i)));
             boton.setTooltip (txt ("Clic derecho: copiar, pegar o limpiar"));
-            boton.onClick = [this, i] { enlacePatron.setValueAsCompleteGesture ((float) i); };
-            boton.alClicDerecho = [this, i] { enlacePatron.setValueAsCompleteGesture ((float) i); menuDePatron (i); };
+            boton.onClick = [this, i] { verPatron (i); };
+            boton.alClicDerecho = [this, i] { verPatron (i); menuDePatron (i); };
             addAndMakeVisible (boton);
         }
 
@@ -450,7 +451,7 @@ public:
         {
             auto& boton = compases[(size_t) i];
             boton.setButtonText (juce::String (1 << i));
-            boton.onClick = [this, i] { ocho.patronElegido().numPasos = 16 << i; cuadricula.pagina = 0; ocho.avisarCambio(); };
+            boton.onClick = [this, i] { ocho.patronEnPantalla().numPasos = 16 << i; cuadricula.pagina = 0; ocho.avisarCambio(); };
             addAndMakeVisible (boton);
         }
 
@@ -510,11 +511,18 @@ public:
         modo[0].setButtonText ("Libre");
         modo[1].setButtonText (txt ("Canción"));
         modo[0].setTooltip (txt ("Con Play suena el patrón que está en pantalla"));
-        modo[1].setTooltip (txt ("Las notas del piano roll escogen el patrón: C5 toca el A, C#5 el B..."));
+        modo[1].setTooltip (txt ("Las notas del piano roll escogen el patrón: C5 toca el A, C#5 el B... La cuadrícula sigue al que suena"));
 
         for (int i = 0; i < 2; ++i)
         {
-            modo[(size_t) i].onClick = [this, i] { enlaceModo.setValueAsCompleteGesture ((float) i); };
+            modo[(size_t) i].onClick = [this, i]
+            {
+                // En Libre suena el que está en pantalla: que no brinque a otro.
+                if (i == OchoProcessor::libre)
+                    verPatron (ocho.numPatronEnPantalla());
+
+                enlaceModo.setValueAsCompleteGesture ((float) i);
+            };
             addAndMakeVisible (modo[(size_t) i]);
         }
 
@@ -686,6 +694,7 @@ private:
 
     void timerCallback() override
     {
+        seguirLaRola();
         const int cambios = ocho.cambios, paso = ocho.pasoActual, sonando = ocho.patronSonando;
 
         if (cambios != cambiosVistos || sonando != sonandoVisto)
@@ -718,9 +727,48 @@ private:
         return juce::roundToInt (parametro->convertFrom0to1 (parametro->getValue()));
     }
 
+    void verPatron (int numero)
+    {
+        ocho.seguido = -1;
+        enlacePatron.setValueAsCompleteGesture ((float) numero);
+        ponerAlDia();       // si el parámetro ya traía ese número, nadie avisa
+    }
+
+    void dejarDeSeguir()
+    {
+        ocho.seguido = -1;
+        ponerAlDia();
+    }
+
+    // Cambia de patrón solo cuando empieza otra sección, para que se pueda ver otro
+    // mientras suena. Espera si se está editando: el cambio caería en otro patrón.
+    void seguirLaRola()
+    {
+        if (valorActual ("modo") != OchoProcessor::cancion)
+        {
+            seccionVista = -1;
+            return;
+        }
+
+        const int sonando = ocho.patronSonando;
+
+        if (sonando == seccionVista || cuadricula.estaPintando() || panel.isVisible() || menuAbierto)
+            return;
+
+        seccionVista = sonando;
+
+        if (sonando >= 0 && sonando != ocho.numPatronEnPantalla())
+        {
+            ocho.seguido = sonando;
+            cuadricula.pagina = 0;
+            ponerAlDia();
+        }
+    }
+
     void ponerAlDia()
     {
-        const int elegido = juce::jlimit (0, OchoProcessor::numPatrones - 1, valorActual ("patron"));
+        const int seguido = ocho.seguido;
+        const int elegido = seguido >= 0 ? seguido : juce::jlimit (0, OchoProcessor::numPatrones - 1, valorActual ("patron"));
         const int numPasos = ocho.patrones[(size_t) elegido].numPasos;
         const int modoElegido = valorActual ("modo");
 
@@ -770,11 +818,17 @@ private:
     void mostrar (juce::PopupMenu& menu, juce::Component& junto, std::function<void (int)> alEscoger)
     {
         menu.setLookAndFeel (&estilo);
+        menuAbierto = true;
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (junto),
                             [seguro = juce::Component::SafePointer<Interfaz> (this), alEscoger] (int opcion)
                             {
-                                if (seguro != nullptr && opcion > 0)
+                                if (seguro == nullptr)
+                                    return;
+
+                                if (opcion > 0)
                                     alEscoger (opcion);
+
+                                seguro->menuAbierto = false;
                             });
     }
 
@@ -871,7 +925,8 @@ private:
     juce::TooltipWindow ayudas { this, 700 };
     juce::String mensaje;
     juce::uint32 horaDelMensaje = 0;
-    int cambiosVistos = -1, pasoVisto = -1, sonandoVisto = -1, elegidoVisto = -1;
+    int cambiosVistos = -1, pasoVisto = -1, sonandoVisto = -1, elegidoVisto = -1, seccionVista = -1;
+    bool menuAbierto = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Interfaz)
 };

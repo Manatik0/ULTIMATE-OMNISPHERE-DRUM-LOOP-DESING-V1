@@ -362,7 +362,7 @@ void OchoProcessor::ponerParametro (const juce::String& idParametro, float valor
 OchoProcessor::Foto OchoProcessor::tomarFoto() const
 {
     Foto foto;
-    foto.patron = numPatronElegido();
+    foto.patron = numPatronEnPantalla();
     const auto& patron = patrones[(size_t) foto.patron];
     foto.numPasos = patron.numPasos;
     foto.lleno = true;
@@ -401,7 +401,7 @@ void OchoProcessor::pegarPatron()
     if (copia.lleno)
     {
         guardarEnHistorial (tomarFoto());
-        ponerFoto (copia, numPatronElegido());
+        ponerFoto (copia, numPatronEnPantalla());
     }
 }
 
@@ -430,6 +430,7 @@ void OchoProcessor::deshacer()
         const auto anterior = historial.back();
         historial.pop_back();
         // Enseña el patrón que regresa, por si ya estaba viendo otro.
+        seguido = -1;
         ponerParametro ("patron", (float) anterior.patron);
         ponerFoto (anterior, anterior.patron);
     }
@@ -769,6 +770,8 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     if (const auto guardados = raiz.getChildWithName (parametros.state.getType()); guardados.isValid())
         parametros.replaceState (guardados.createCopy());
+
+    seguido = -1;
 
     generoElegido = nombresDeGeneros().indexOf (raiz["genero"].toString());
     int numPista = 0, numPatron = 0;
