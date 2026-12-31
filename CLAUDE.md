@@ -26,12 +26,13 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Botón de fill: un redoble al final del compás.
 - El hi-hat varía de fuerza solo, sin clips de automatización.
 - Botón para borrar toda la cuadrícula de una vez.
-- Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar.
+- Botón "Nuevo ritmo", como el Playbeat 4: cada clic inventa otro patrón acorde al género escogido. Sin género escogido, toma uno al azar. Cambia todas las pistas sin candado: Open Hat, Tom, Crash y Ride entran aunque el género no los traiga.
+- Perilla **Complicado**, de 0 a 100: qué tan cargado sale "Nuevo ritmo". En 0 salen los golpes básicos, en 50 como lo trae el género y en 100 con redobles, golpes suaves y cruzados. Doble clic regresa a 50.
 - Candado por pista: con él cerrado, ni "Nuevo ritmo" ni un género le cambian golpes, swing o dinámica, ni "Nuevos sonidos" su sonido, y el patrón conserva sus compases. Vale para todas las letras y se guarda con el proyecto. "Borrar todo", la biblioteca y la edición a mano no lo toman en cuenta.
 - Sonidos de Omnisphere desde el plugin (30 de diciembre de 2026): él escoge librerías (siempre salen las 22), cada pista tiene flechas para probar sus sonidos y "Nuevos sonidos" le cambia el sonido a las pistas sin candado, todos de una misma librería. El Match de Omnisphere no se puede pedir desde fuera: lo parecido es la librería.
 - Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo, Efecto y Otro.
 - Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
-- Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps.
+- Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps. Los 8 sonidos van en un solo banco de pads. Los tocó todos y dijo que suenan a tiempo y caen donde los toca.
 - Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
@@ -43,7 +44,7 @@ No los ha confirmado. Pregúntale cuando llegues a cada uno.
 - Todas mandan la nota 60 (C5 en FL), el tono original del sonido. Se puede cambiar por pista.
 - La nota de Otro dura hasta su siguiente golpe, máximo un compás: los pads y las voces tardan en entrar.
 - Trae 15 géneros como patrones base (en `Resources/generos.json`).
-- Los pads de fábrica son las notas 36 a 43 (el banco A del MPK); **Pads** los asigna tocándolos y se guardan con el proyecto. Grabar solo agrega: el golpe va al paso más cercano con su fuerza y, si ya había uno, cambia solo la fuerza. El candado no lo impide y Deshacer quita la última vuelta de una pista. Grabar no se guarda: el proyecto abre con él apagado.
+- Los pads de fábrica son las notas 36 a 43 (el banco A del MPK); **Pads** los asigna tocándolos y se guardan con el proyecto. Grabar solo agrega: el golpe va al paso más cercano con su fuerza y, si ya había uno, cambia solo la fuerza. El candado no lo impide y Deshacer quita la última vuelta de una pista. Grabar no se guarda: el proyecto abre con él apagado. Si un pad manda dos golpes en el mismo paso y la misma vuelta, se queda el más fuerte.
 - Dos modos:
   - **Libre**, el de fábrica: con Play suena el patrón que está en pantalla.
   - **Canción**: solo suena mientras hay una nota en el piano roll del plugin, y la nota escoge el patrón: C5 toca el A, C#5 el B, D5 el C y así hasta G5, que toca el H. Cada nota arranca el patrón desde el paso 1 y, si dura más, da vueltas. Así cada sección de la rola es un patrón de FL en el playlist.
@@ -66,17 +67,27 @@ Clic: prende o apaga. Arrastrar: pinta. Clic derecho: fuerza, probabilidad y red
 
 FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre del `.vst3`, los proyectos guardados dicen que falta, aunque se vuelva a buscar. No lo cambies otra vez.
 
+## Su MPK Mini 3
+
+Medido en el aparato el 30 de diciembre de 2026.
+
+- Los pads van por el canal MIDI 10 y las teclas por el 1.
+- En los programas 1, 2, 3, 5 y 6 el banco A manda las notas 36 a 43 en orden: son los pads de fábrica del plugin. En el 4 (FLStudio20) salen revueltas. Manuel usa el 1.
+- Se cambia dejando apretado **PROG SELECT** y tocando el pad con ese número.
+- El mensaje `F0 47 7F 49 66 00 01 <programa> F7` solo pregunta. El que lleva `64` en lugar de `66` escribe el programa: no se manda sin su permiso.
+- FL le sube la fuerza a los pads antes de dársela al plugin: 29 de 127 llega como 0.78 y 67 como 0.97.
+
 ## Su PC (revisada el 30 de diciembre de 2026)
 
-- Sí están: Git, Omnisphere en VST3, FL Studio 2025 y FL Studio 2026. Pregúntale en cuál FL trabaja y prueba en ese.
-- **No aparece el compilador de C++.** Tiene Visual Studio Code y el Visual Studio Installer, pero las carpetas de Visual Studio 2019 y 2022 están vacías y faltan los archivos del SDK de Windows. Confírmalo con `vswhere` y, con su permiso, instala Visual Studio Community (pesa varios GB y pide administrador):
+- Sí están: Git, Omnisphere en VST3, FL Studio 2025 y FL Studio 2026. Trabaja en FL Studio 2026, en español: prueba en ese.
+- El compilador ya está: Visual Studio Community 2022, puesto el 30 de diciembre de 2026. Si faltara, confírmalo con `vswhere` y, con su permiso, instálalo (pesa varios GB y pide administrador):
 
 ```powershell
 & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 winget install --id Microsoft.VisualStudio.2022.Community --override "--passive --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
 ```
 
-- CMake tampoco aparece, pero viene con lo anterior: `<Visual Studio>\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`.
+- CMake viene con él: `<Visual Studio>\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`.
 
 ## Herramientas
 
@@ -194,7 +205,10 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - Las salidas se mandan al picar "Ya la abrí" y al escoger un canal, nunca al abrir el proyecto: Omnisphere ya las trae. Cambiar de sonido no las mueve. Las listas hechas antes de esto no traen los controles y hay que hacerlas otra vez.
 - El plugin no puede saber en qué canal del Mixer está Omnisphere. Enseña del 1 al 8 y, si está en otro, se le dice en el menú del número.
 - FL cierra la ventana del plugin al abrir la de Omnisphere. Por eso, si falta abrir la lista, los pasos salen solos al volver.
-- El plugin no sabe qué sonido trae Omnisphere hasta que él pone uno.
+- El plugin nota solo si Omnisphere ya abrió la lista: la hora de lectura del archivo queda más de 2 segundos después de la de escritura. Si pica "Ya la abrí" antes de eso, avisa y se queda en los pasos; a la segunda le cree. Cualquier programa que lea el archivo cuenta, también el `ls` de Git Bash en esa carpeta: las horas se ven con `os.stat` de Python.
+- Para ver qué lista trae de verdad: clic derecho en Omnisphere > MIDI Learn and Automation > Show Current Assignments, que escribe `%LOCALAPPDATA%\Spectrasonics\MidiLearnReport.html`. También va escrita dentro del `.flp`, entre `<MIDIlearn2>` y `</MIDIlearn2>`.
+- Quedan fuera de la lista los sonidos con su arpegiador prendido (589 de 30,417; lo dice `ArpOnOff` al principio de cada uno en su `.db`) y 35 que no se oyen, o casi, con un golpe corto (15 nombres, en `seCalla`). Quedan 29,793. Las listas hechas antes de 83efdb2 los siguen ofreciendo.
+- El plugin no sabe qué sonido trae Omnisphere hasta que él pone uno. Al cambiar el instrumento de una pista, Omnisphere se queda con el que traía hasta que se escoge otro.
 - `motor::Tipo` se guarda como número: los instrumentos nuevos van al final.
 
 ## Cosas de FL que hay que cuidar
@@ -223,4 +237,6 @@ Si la fase 2 falla, confirma puertos y canales y prueba el plugin en el AudioPlu
 - Motor: el mismo patrón da los mismos golpes con bloques de 1, 37, 64, 480, 2048 y tamaños al azar, y cada nota prendida tiene su apagada.
 - VST3: el host de consola carga el archivo, simula Play y confirma notas por los canales 1 a 8.
 - `pluginval --strictness-level 5 <ruta del .vst3>` pasa sin errores (github.com/Tracktion/pluginval).
+- `OchoProcesador <carpeta> <parte>` corre una de sus 5 partes, y se pueden lanzar a la vez en la misma carpeta. Sin el número, corre todas. `OchoHost` usa el `estado.bin` que deja la parte 3.
+- Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, y uno que lee lo que el plugin guardó en un `.flp`. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
 - Que suene, que el groove se sienta bien y que no haya retraso solo lo confirma Manuel oyendo en FL. No lo des por hecho.
