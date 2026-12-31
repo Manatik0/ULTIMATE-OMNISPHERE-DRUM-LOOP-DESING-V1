@@ -26,9 +26,11 @@ public:
 
     ~Captura()                                  { cancelar(); }
 
-    // Al acabar un arrastre: ¿cayó en FL? No, si se canceló con Escape, si se soltó otra vez en
-    // la ventana del plugin o en otro programa.
-    static bool cayoEnFL (const juce::Component& deDonde);
+    // En qué ventana se suelta lo que se arrastra. Afuera es la del plugin o la de otro programa. En
+    // el Channel Rack y en el Mixer, FL lo pone en un sampler, que lo toca más bajo que el playlist.
+    enum Cayo { afuera, enFL, enElRack };
+    static Cayo dondeCayo (void* ventana, const juce::Component& deDonde);
+    static void* ventanaDelMouse();             // nada, si ya no hay un botón apretado
 
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---
     // Con uno solo en el Mixer, en el bus: se graba una pista a la vez. Con varios, todas juntas.

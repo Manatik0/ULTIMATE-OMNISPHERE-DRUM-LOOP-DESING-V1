@@ -1,6 +1,7 @@
 #include "Captura.h"
 
 #include <cmath>
+#include <cwchar>
 
 namespace
 {
@@ -412,24 +413,39 @@ bool Captura::sePuedeArrastrar (int punto) const
     return false;
 }
 
-// JUCE avisa que acabó el arrastre, pero no cómo. Escape lo cancela con el botón todavía apretado.
-bool Captura::cayoEnFL (const juce::Component& deDonde)
+void* Captura::ventanaDelMouse()
 {
-    if ((GetAsyncKeyState (VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState (VK_RBUTTON) & 0x8000) != 0)
-        return false;
-
+    const bool apretado = (GetAsyncKeyState (VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState (VK_RBUTTON) & 0x8000) != 0;
     POINT punto {};
-    GetCursorPos (&punto);
-    const auto ventana = WindowFromPoint (punto);
+    return apretado && GetCursorPos (&punto) ? WindowFromPoint (punto) : nullptr;
+}
+
+// FL les llama así por dentro: TStepSeqForm es el Channel Rack y TFXForm el Mixer (el playlist es
+// TEventEditForm). Lo que está bajo el mouse casi siempre es una parte de ellas.
+Captura::Cayo Captura::dondeCayo (void* ventana, const juce::Component& deDonde)
+{
     DWORD proceso = 0;
-    GetWindowThreadProcessId (ventana, &proceso);
+    GetWindowThreadProcessId ((HWND) ventana, &proceso);
 
     if (ventana == nullptr || proceso != GetCurrentProcessId())
-        return false;
+        return afuera;
 
     const auto* peer = deDonde.getPeer();
     const auto nuestra = peer != nullptr ? (HWND) peer->getNativeHandle() : nullptr;
-    return nuestra == nullptr || (ventana != nuestra && ! IsChild (nuestra, ventana));
+
+    for (auto esta = (HWND) ventana; esta != nullptr; esta = GetAncestor (esta, GA_PARENT))
+    {
+        wchar_t clase[32] {};
+        GetClassNameW (esta, clase, 32);
+
+        if (esta == nuestra)
+            return afuera;
+
+        if (std::wcscmp (clase, L"TStepSeqForm") == 0 || std::wcscmp (clase, L"TFXForm") == 0)
+            return enElRack;
+    }
+
+    return enFL;
 }
 
 // Con decimales: lo que pasa de 0 dB no se recorta.

@@ -409,7 +409,8 @@ private:
 
 //==============================================================================
 // Captura una vuelta del patrón de cada canal del Mixer y la deja arrastrar al playlist.
-class PanelDeAudio final : public juce::Component
+class PanelDeAudio final : public juce::Component,
+                           private juce::Timer
 {
 public:
     explicit PanelDeAudio (OchoProcessor& o) : ocho (o)
@@ -447,6 +448,10 @@ public:
         addAndMakeVisible (capturar);
         addAndMakeVisible (carpeta);
         addAndMakeVisible (cerrar);
+        globo.setColour (juce::BubbleComponent::backgroundColourId, color::panel);
+        globo.setColour (juce::BubbleComponent::outlineColourId, color::alerta);
+        globo.setAlwaysOnTop (true);
+        setComponentID ("panelDeAudio");
         setSize (640, 436);
     }
 
@@ -497,6 +502,7 @@ public:
             return;
 
         arrastrando = true;
+        aviso.clear();
         const auto archivos = archivosEn (e.getMouseDownPosition());
 
         if (archivos.isEmpty())
@@ -509,9 +515,39 @@ public:
         juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this,
             [seguro = juce::Component::SafePointer<PanelDeAudio> (this)]
             {
-                if (seguro != nullptr && Captura::cayoEnFL (*seguro))
-                    seguro->ocho.callarPorElAudio();
+                // Escape lo cancela con el botón todavía apretado.
+                if (seguro != nullptr)
+                    seguro->handleCommandMessage (Captura::ventanaDelMouse() != nullptr ? Captura::afuera : seguro->sobre);
             });
+        sobre = Captura::afuera;
+        startTimer (10);
+    }
+
+    // Ya se soltó, y dónde cayó (Captura::Cayo). En el playlist el plugin se calla, para que no
+    // suene doble. En el Channel Rack hay que decirlo, y junto al mouse: esa ventana puede tapar esta.
+    void handleCommandMessage (int cayo) override
+    {
+        stopTimer();
+
+        if (cayo == Captura::enFL)
+            ocho.callarPorElAudio();
+
+        if (cayo == Captura::enElRack)
+        {
+            aviso = txt ("Cayó en el Channel Rack y ahí suena más bajito. Bórralo y suéltalo en el playlist (F5).");
+
+            if (isShowing())
+            {
+                juce::AttributedString texto;
+                texto.append (aviso, letra (15.0f), color::texto);
+                globo.setTopLeftPosition (lugar);
+                globo.addToDesktop (juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses);
+                globo.getPeer()->setCurrentRenderingEngine (0);
+                globo.showAt ({ lugar.x, lugar.y, 1, 1 }, texto, 10000);
+            }
+        }
+
+        repaint();
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -549,6 +585,17 @@ public:
     }
 
 private:
+    // JUCE avisa que se soltó hasta que FL ya cargó los audios, y para entonces el mouse puede andar
+    // en otro lado. Por eso se apunta qué trae debajo mientras el botón sigue apretado.
+    void timerCallback() override
+    {
+        if (auto* ventana = Captura::ventanaDelMouse())
+        {
+            sobre = Captura::dondeCayo (ventana, *this);
+            lugar = juce::Desktop::getMousePosition();
+        }
+    }
+
     bool hayFalla() const       { return aviso.isNotEmpty() || (ocho.captura.comoVa() == Captura::fallo); }
 
     bool sePuedeEn (juce::Point<int> p) const
@@ -652,7 +699,10 @@ private:
     OchoProcessor& ocho;
     std::array<juce::TextButton, 2> puntos;
     juce::TextButton capturar, carpeta, cerrar;
+    juce::BubbleMessageComponent globo;
     juce::String aviso;
+    juce::Point<int> lugar;
+    Captura::Cayo sobre = Captura::afuera;
     int punto = 0;
     bool arrastrando = false;
 };

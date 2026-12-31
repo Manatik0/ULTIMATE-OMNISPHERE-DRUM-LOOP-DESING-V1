@@ -2802,7 +2802,8 @@ struct Mezclador
     bool iguales = true;
 };
 
-void fotoDeAudio (OchoProcessor& ocho, const juce::File& archivo)
+// Con cayo, como si ahí se hubiera soltado un audio.
+juce::Image fotoDeAudio (OchoProcessor& ocho, const juce::File& archivo, int cayo = -1)
 {
     ocho.dejarDeEstrenar();
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
@@ -2811,7 +2812,47 @@ void fotoDeAudio (OchoProcessor& ocho, const juce::File& archivo)
         if (auto* boton = dynamic_cast<juce::Button*> (hijo); boton != nullptr && hijo->getComponentID() == "audio")
             boton->onClick();
 
-    guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo);
+    if (cayo >= 0)
+        for (auto* hijo : ventana->getChildComponent (0)->getChildren())
+            if (hijo->getComponentID() == "panelDeAudio")
+                hijo->handleCommandMessage (cayo);
+
+    const auto foto = ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f);
+    guardarFoto (foto, archivo);
+    return foto;
+}
+
+// Una ventana que se llama como las de FL, con otra adentro. Nunca se enseñan.
+struct VentanaDeFL
+{
+    explicit VentanaDeFL (const wchar_t* nombre)
+    {
+        WNDCLASSW clase {};
+        clase.lpfnWndProc = DefWindowProcW;
+        clase.hInstance = GetModuleHandleW (nullptr);
+        clase.lpszClassName = nombre;
+        RegisterClassW (&clase);
+        entera = CreateWindowExW (0, nombre, L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, clase.hInstance, nullptr);
+        parte = CreateWindowExW (0, L"STATIC", L"", WS_CHILD, 0, 0, 5, 5, entera, nullptr, clase.hInstance, nullptr);
+    }
+
+    ~VentanaDeFL()      { DestroyWindow (entera); }
+
+    HWND entera = nullptr, parte = nullptr;
+};
+
+void probarDondeCae()
+{
+    juce::Component nuestra;
+    nuestra.addToDesktop (0);
+    const VentanaDeFL rack (L"TStepSeqForm"), mixer (L"TFXForm"), playlist (L"TEventEditForm");
+    const auto cae = [&] (void* ventana) { return Captura::dondeCayo (ventana, nuestra); };
+    revisar (rack.parte != nullptr && mixer.parte != nullptr && playlist.parte != nullptr, "no se hicieron las ventanas");
+    revisar (cae (rack.entera) == Captura::enElRack && cae (rack.parte) == Captura::enElRack, "no reconoce el Channel Rack");
+    revisar (cae (mixer.entera) == Captura::enElRack && cae (mixer.parte) == Captura::enElRack, "no reconoce el Mixer");
+    revisar (cae (playlist.entera) == Captura::enFL && cae (playlist.parte) == Captura::enFL, "no reconoce el playlist");
+    revisar (cae (nuestra.getPeer()->getNativeHandle()) == Captura::afuera, "cuenta la ventana del plugin");
+    revisar (cae (GetShellWindow()) == Captura::afuera && cae (nullptr) == Captura::afuera, "cuenta otro programa");
 }
 
 void probarAudio (const juce::File& carpeta)
@@ -2956,7 +2997,27 @@ void probarAudio (const juce::File& carpeta)
         }
         revisar (distintas == 0 && malSumadas == 0, "los archivos no traen lo que sono");
         revisar (junto.getMagnitude (0, junto.getNumSamples()) > 1.1f, "recorta lo que pasa de 1");
-        fotoDeAudio (ocho, carpeta.getChildFile ("audio.png"));
+        const auto normal = fotoDeAudio (ocho, carpeta.getChildFile ("audio.png"));
+
+        // Si cae en el Channel Rack lo dice y sigue en Libre. Si se suelta afuera no pasa nada.
+        {
+            const auto cambia = [&] (const juce::Image& otra)
+            {
+                const juce::Image::BitmapData a (normal, juce::Image::BitmapData::readOnly), b (otra, juce::Image::BitmapData::readOnly);
+                for (int y = 0; y < a.height; ++y)
+                    if (std::memcmp (a.getLinePointer (y), b.getLinePointer (y), (size_t) (a.width * a.pixelStride)) != 0)
+                        return true;
+                return false;
+            };
+            const auto modo = [&] { return ocho.parametros.getRawParameterValue ("modo")->load(); };
+            const auto enElRack = fotoDeAudio (ocho, carpeta.getChildFile ("audio-en-el-rack.png"), Captura::enElRack);
+            revisar (cambia (enElRack) && juce::exactlyEqual (modo(), 0.0f), "en el Channel Rack no avisa, o se calla");
+            const auto afuera = fotoDeAudio (ocho, carpeta.getChildFile ("audio-afuera.png"), Captura::afuera);
+            revisar (! cambia (afuera) && juce::exactlyEqual (modo(), 0.0f), "soltado afuera cambia algo");
+            fotoDeAudio (ocho, carpeta.getChildFile ("audio-en-el-playlist.png"), Captura::enFL);
+            revisar (juce::exactlyEqual (modo(), 1.0f), "en el playlist no se calla");
+            poner (ocho, "modo", 0.0f);
+        }
 
         // Con el audio en el playlist se calla solo, apaga lo que sonaba, y Libre lo regresa.
         {
@@ -3290,6 +3351,7 @@ int main (int argc, char* argv[])
     if (parte == 0 || parte == 6)
     {
         std::cout << "Audio al playlist" << std::endl;
+        probarDondeCae();
         probarAudio (carpeta);
         std::cout << "Audio con uno solo en el bus" << std::endl;
         probarBus (carpeta);
