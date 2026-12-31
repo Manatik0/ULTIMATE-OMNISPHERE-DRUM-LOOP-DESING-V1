@@ -506,7 +506,12 @@ public:
             return;
         }
 
-        juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this);
+        juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this,
+            [seguro = juce::Component::SafePointer<PanelDeAudio> (this)]
+            {
+                if (seguro != nullptr && Captura::cayoEnFL (*seguro))
+                    seguro->ocho.callarPorElAudio();
+            });
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -574,7 +579,11 @@ private:
             case Captura::esperando:  return txt (ocho.pasoActual < 0 ? "Dale Play en FL. Captura sola en la segunda vuelta del patrón."
                                                                       : "Espera: captura cuando el patrón vuelva a empezar.");
             case Captura::capturando: return "Capturando. No le des Stop.";
-            case Captura::lista:      return captura.sePuedeArrastrar (punto) ? "Listo. Arrastra una pista al playlist, o usa los dos de abajo."
+            case Captura::lista:
+                if (captura.sePuedeArrastrar (punto) && (int) ocho.parametros.getRawParameterValue ("modo")->load() == OchoProcessor::cancion)
+                    return txt ("El plugin está callado para que oigas solo tus audios. Pica Libre para seguir tu ritmo.");
+
+                return captura.sePuedeArrastrar (punto) ? "Listo. Arrastra una pista al playlist, o usa los dos de abajo."
                                                                               : txt ("No se oyó nada. Revisa que tu ritmo suene en el Mixer y captura otra vez.");
             case Captura::fallo:      return captura.porQueFallo();
             case Captura::nada:       break;

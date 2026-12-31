@@ -2958,6 +2958,41 @@ void probarAudio (const juce::File& carpeta)
         revisar (junto.getMagnitude (0, junto.getNumSamples()) > 1.1f, "recorta lo que pasa de 1");
         fotoDeAudio (ocho, carpeta.getChildFile ("audio.png"));
 
+        // Con el audio en el playlist se calla solo, apaga lo que sonaba, y Libre lo regresa.
+        {
+            const auto prendidas = [&] (int bloques)
+            {
+                int cuantas = 0;
+                for (int i = 0; i < bloques; ++i)
+                {
+                    juce::AudioBuffer<float> b (2, 1000);
+                    juce::MidiBuffer midi;
+                    fl.cabezal.ppq = (double) fl.reloj / porNegra;
+                    ocho.processBlock (b, midi);
+                    fl.reloj += 1000;
+                    for (const auto m : midi)
+                        cuantas += m.getMessage().isNoteOn() && m.getMessage().getChannel() <= 8 ? 1 : 0;
+                }
+                return cuantas;
+            };
+            for (int s = 0; s < 32; s += 4)
+                ocho.patrones[0].escribir (0, s, { true, 100, 100, motor::Redoble::ninguno });
+            fl.darPlay();
+            revisar (prendidas (200) > 0, "en Libre no toca");
+            ocho.callarPorElAudio();
+            revisar (juce::exactlyEqual (ocho.parametros.getRawParameterValue ("modo")->load(), 1.0f), "no pasa a Cancion");
+            revisar (prendidas (400) == 0, "sigue tocando encima del audio");
+            ocho.callarPorElAudio();
+            revisar (juce::exactlyEqual (ocho.parametros.getRawParameterValue ("modo")->load(), 1.0f), "la segunda vez lo regresa a Libre");
+            revisar (ocho.captura.pista (0, 0).suena(), "al callarse pierde lo capturado");
+            fotoDeAudio (ocho, carpeta.getChildFile ("audio-callado.png"));
+            poner (ocho, "modo", 0.0f);
+            revisar (prendidas (400) > 0, "Libre no lo regresa");
+            fl.darStop();
+            for (int s = 0; s < 32; s += 4)
+                ocho.patrones[0].escribir (0, s, {});
+        }
+
         // Guarda su lugar, y una copia del canal toma otro.
         juce::MemoryBlock estado;
         snare.getStateInformation (estado);

@@ -101,6 +101,7 @@ Medido en FL Studio 2026 el 31 de diciembre de 2026.
 - Los audios van en `Documentos\Ultimate Omni Drum Design\Audio`, una carpeta por captura y solo lo que se arrastra. Son de 32 bits flotante: no recortan. El proyecto de FL usa esos archivos: si se borran, los clips se quedan mudos.
 - Probado con los 16: las 8 pistas a la vez, largo exacto, limpio y con efectos alineados, también con un efecto que atrasa (Maximus, 0.15 ms de diferencia). Ese mismo día Manuel lo oyó y dijo que suenan bien.
 - El primer golpe cae unos 8 ms después del paso en el audio. No es Omnisphere: solo, empieza de 0 a 10 muestras después de la nota. Es algo del camino dentro de FL (el puerto MIDI o la posición que FL le da al Mixer); no se separó cuál.
+- En Libre el plugin toca con cada Play, encima del audio soltado: Manuel oyó "las 8 pistas" con solo el clip del Kick (31 de diciembre de 2026). Pidió que se calle solo: al soltar en FL pasa a **Canción** (`callarPorElAudio`) y **Libre** lo regresa. JUCE no dice si el arrastre cayó o se canceló; lo decide `Captura::cayoEnFL`. Falta probar ese arrastre en FL.
 - Al soltar, el playlist queda al frente y tapa el plugin: F5 lo esconde, o en la flecha de la ventana del plugin, **Desacoplado**. El Channel Rack se queda en el grupo "Audio": arriba se regresa a **Todos**.
 
 ## Su MPK Mini 3

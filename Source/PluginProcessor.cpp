@@ -742,6 +742,19 @@ juce::String OchoProcessor::capturar()
     return captura.enCurso() ? juce::String() : captura.porQueFallo();
 }
 
+// En Libre toca con cada Play, encima del audio que se soltó en el playlist.
+void OchoProcessor::callarPorElAudio()
+{
+    if ((int) valor (pModo) == cancion)
+        return;
+
+    auto& modo = *parametros.getParameter ("modo");
+    modo.beginChangeGesture();
+    modo.setValueNotifyingHost (modo.convertTo0to1 ((float) cancion));
+    modo.endChangeGesture();
+    ++cambios;
+}
+
 void OchoProcessor::atenderCaptura()
 {
     if (captura.enCurso() && (int) valor (pModo) == cancion)

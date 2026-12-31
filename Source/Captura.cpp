@@ -267,6 +267,26 @@ bool Captura::sePuedeArrastrar (int punto) const
     return false;
 }
 
+// JUCE avisa que acabó el arrastre, pero no cómo. Escape lo cancela con el botón todavía apretado.
+bool Captura::cayoEnFL (const juce::Component& deDonde)
+{
+    if ((GetAsyncKeyState (VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState (VK_RBUTTON) & 0x8000) != 0)
+        return false;
+
+    POINT punto {};
+    GetCursorPos (&punto);
+    const auto ventana = WindowFromPoint (punto);
+    DWORD proceso = 0;
+    GetWindowThreadProcessId (ventana, &proceso);
+
+    if (ventana == nullptr || proceso != GetCurrentProcessId())
+        return false;
+
+    const auto* peer = deDonde.getPeer();
+    const auto nuestra = peer != nullptr ? (HWND) peer->getNativeHandle() : nullptr;
+    return nuestra == nullptr || (ventana != nuestra && ! IsChild (nuestra, ventana));
+}
+
 // Con decimales: lo que pasa de 0 dB no se recorta.
 bool Captura::escribir (const juce::AudioBuffer<float>& sonido, const juce::File& archivo) const
 {

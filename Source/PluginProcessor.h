@@ -155,6 +155,7 @@ public:
 
     // Audio: una vuelta del patrón, por canal del Mixer, para arrastrarla al playlist.
     juce::String capturar();                    // vacío = va en camino
+    void callarPorElAudio();                    // ya está en el playlist: que no suene doble
     void atenderCaptura();                      // se llama sola
 
     void copiarPatron();

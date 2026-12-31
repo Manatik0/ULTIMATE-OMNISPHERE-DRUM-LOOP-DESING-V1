@@ -26,6 +26,10 @@ public:
 
     ~Captura()                                  { cancelar(); }
 
+    // Al acabar un arrastre: ¿cayó en FL? No, si se canceló con Escape, si se soltó otra vez en
+    // la ventana del plugin o en otro programa.
+    static bool cayoEnFL (const juce::Component& deDonde);
+
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---
     void pedir();
     void cancelar();
