@@ -407,6 +407,8 @@ private:
 };
 
 //==============================================================================
+constexpr const char* seCorto = "La abriste con el ritmo sonando y pudo quedar cortada. Ábrela otra vez.";
+
 // De qué librerías salen los sonidos y, una vez por rola, los pasos para que Omnisphere abra
 // la lista.
 class PanelDeLibrerias final : public juce::Component
@@ -473,7 +475,7 @@ public:
     // Si hace falta, primero hace la lista.
     void abrirPasos (const juce::String& motivo = {})
     {
-        if (ocho.faltaAbrirLista() && ocho.loQueFalta().isEmpty())
+        if (ocho.faltaAbrirLista() && ! ocho.listaEnDuda() && ocho.loQueFalta().isEmpty())
         {
             ocho.reponerLista();
         }
@@ -511,8 +513,11 @@ public:
 
     void visibilityChanged() override
     {
-        if (! isVisible())
-            ocho.dejarDeEstrenar();
+        if (isVisible())
+            return;
+
+        ocho.dejarDeEstrenar();
+        ocho.dejarDeCallar();
     }
 
     void paint (juce::Graphics& g) override
@@ -536,11 +541,12 @@ public:
         {
             linea ("Falta un paso en Omnisphere", color::acento, 18.0f, true, 28);
             linea (aviso.isNotEmpty() ? aviso : txt ("Es para que el plugin le pueda cambiar los sonidos."), color::texto, 14.0f, false, 22);
-            linea (txt ("Es una vez por rola: después cambias de librerías cuando quieras."), color::tenue, 14.0f, false, 22);
+            linea (txt ("Callado hasta que la abras: si algo suena mientras la abre, se corta y los sonidos no cambian."), color::alerta, 14.0f, false, 22);
             y += 10;
-            linea (txt ("1.  En la ventana de Omnisphere, clic derecho en una parte vacía."), color::texto, 15.0f, false, 27);
-            linea ("2.  MIDI Learn and Automation  >  Load Template.", color::texto, 15.0f, false, 27);
-            linea (txt ("3.  Abre \"Ultimate Omni Drum Design\" y regresa aquí."), color::texto, 15.0f, false, 27);
+            linea (txt ("1.  Dale Stop a FL y no toques ni los pads ni las teclas."), color::texto, 15.0f, false, 27);
+            linea (txt ("2.  En la ventana de Omnisphere, clic derecho en una parte vacía."), color::texto, 15.0f, false, 27);
+            linea ("3.  MIDI Learn and Automation  >  Load Template.", color::texto, 15.0f, false, 27);
+            linea (txt ("4.  Abre \"Ultimate Omni Drum Design\" y regresa aquí."), color::texto, 15.0f, false, 27);
             y += 8;
             linea (txt ("Para el Mixer: engrane de su ventana  >  Processing  >  Auto map outputs."), color::tenue, 14.0f, false, 21);
             linea (txt ("Reemplaza las asignaciones MIDI de ese Omnisphere. Al abrir la rola, FL se detiene unos ")
@@ -554,7 +560,7 @@ public:
             y += 6;
 
             if (insistir)
-                linea (txt ("Omnisphere todavía no la abre. Haz los pasos 1 a 3. Si ya los hiciste, pica otra vez."), color::alerta, 14.0f, true, 24);
+                linea (txt ("Omnisphere todavía no la abre. Haz los pasos 1 a 4. Si ya los hiciste, pica otra vez."), color::alerta, 14.0f, true, 24);
 
             return;
         }
@@ -626,6 +632,11 @@ private:
         pasos = losPasos;
         aviso = motivo;
 
+        if (pasos)
+            ocho.callar();
+        else
+            ocho.dejarDeCallar();
+
         if (! pasos)
             llenar();
 
@@ -650,7 +661,7 @@ private:
         }
 
         setSize (pasos ? 660 : columnas * (botonAncho + 8) - 8 + 2 * margen,
-                 pasos ? 324 : primerGrupo + titulos * (altoDeTitulo + 6) + filas * altoDeFila + 104);
+                 pasos ? 351 : primerGrupo + titulos * (altoDeTitulo + 6) + filas * altoDeFila + 104);
         setTopLeftPosition ((ancho - getWidth()) / 2, (alto - getHeight()) / 2);
         resized();
         setVisible (true);
@@ -1226,7 +1237,11 @@ public:
         startTimerHz (30);
 
         // FL cierra esta ventana al abrir la de Omnisphere: al volver, que siga en los pasos.
-        if (ocho.faltaAbrirLista())
+        if (ocho.listaEnDuda())
+        {
+            abrirPasos (txt (seCorto));
+        }
+        else if (ocho.faltaAbrirLista() || ocho.esperaLectura() || ocho.ponerAlAbrir)
         {
             if (ocho.omnisphereLeyoLaLista())
                 panelDeLibrerias.yaQuedo();
@@ -1412,6 +1427,9 @@ private:
         // En cuanto Omnisphere la abre sigue solo, sin esperar a que lo diga.
         if (++cuadros % 30 == 0 && (ocho.faltaAbrirLista() || panelDeLibrerias.enLosPasos()) && ocho.omnisphereLeyoLaLista())
             panelDeLibrerias.yaQuedo();
+
+        if (ocho.listaEnDuda() && ! panelDeLibrerias.enLosPasos())
+            abrirPasos (txt (seCorto));
 
         fill.setToggleState (ocho.pedirFill || ocho.fillPendiente, juce::dontSendNotification);
 

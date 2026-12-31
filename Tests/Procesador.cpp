@@ -69,7 +69,8 @@ std::vector<Evento> tocar (OchoProcessor& ocho, double negras, double loop, int 
         for (const auto meta : midi)
         {
             const auto m = meta.getMessage();
-            salen.push_back ({ hechas + meta.samplePosition, m.getChannel(), m.getNoteNumber(), m.getVelocity(), m.isNoteOn() });
+            if (m.isNoteOnOrOff())      // los controles son las salidas del Mixer
+                salen.push_back ({ hechas + meta.samplePosition, m.getChannel(), m.getNoteNumber(), m.getVelocity(), m.isNoteOn() });
         }
 
         hechas += n;
@@ -94,13 +95,15 @@ std::vector<Evento> tocar (OchoProcessor& ocho, double negras, double loop, int 
     bloque (64);
     ocho.setPlayHead (nullptr);
 
-    int sonando[17] = {};
+    // Cada pista toca una a la vez; las ordenes de sonido (canales 9 a 16) se pueden juntar.
+    std::map<int, int> sonando;
     for (const auto& e : salen)
     {
-        sonando[e.canal] += e.prende ? 1 : -1;
-        revisar (sonando[e.canal] == 0 || sonando[e.canal] == 1, "prendida y apagada no van en par");
+        auto& s = sonando[e.canal <= 8 ? e.canal : e.canal * 128 + e.nota];
+        s += e.prende ? 1 : -1;
+        revisar (s == 0 || s == 1, "prendida y apagada no van en par");
     }
-    for (const int s : sonando)
+    for (const auto& [cual, s] : sonando)
         revisar (s == 0, "nota colgada");
 
     return salen;
@@ -2158,6 +2161,60 @@ void probarSonidos (const juce::File& carpeta)
             copia.setStateInformation (estado.getData(), (int) estado.getSize());
             revisar (copia.tipoDePista (0) == (Tipo) t && copia.nombreDePista (0) == OchoProcessor::nombresDeTipos()[t], "un instrumento no se guarda");
         }
+    }
+
+    // Una nota mientras Omnisphere abre la lista se la corta: con los pasos a la vista no sale nada,
+    // ni cuadricula, ni pads, ni ordenes, y regresa solo cuando la leyo, tambien sin ventana.
+    {
+        OchoProcessor o;
+        o.carpetaDeOmnisphere = omnisphere;
+        o.elegirLibrerias ({ "Uno" });
+        o.hacerLista();
+        o.yaAbrioLista();
+        tocar (o, 1.0, 0.0, 512);       // se lleva las salidas del Mixer
+        for (int s = 0; s < 32; ++s)
+            o.patrones[0].escribir (0, s, [] { motor::Paso p; p.prendido = true; return p; }());
+        const auto lee = [&archivo] (double segundos) { archivo.setLastAccessTime (archivo.getLastModificationTime() + juce::RelativeTime (segundos)); };
+        const auto suenan = [&o] (double negras, const std::vector<Entrada>& pads = {}) { return soloPrendidas (tocar (o, negras, 0.0, 480, pads)).size(); };
+        revisar (suenan (4.0) == 16 && ! o.estaCallado(), "sin los pasos no suena");
+
+        o.callar();
+        o.nuevosSonidos (azar);
+        revisar (suenan (8.0, { { 5000, 36, true }, { 9000, 36, false } }) == 0 && o.estaCallado(), "suena con los pasos a la vista");
+        o.vigilarLista();
+        revisar (suenan (8.0) == 0, "regresa sin que Omnisphere la lea");
+        lee (5.0);
+        o.vigilarLista();
+        revisar (suenan (3.0) == 0, "regresa antes de los dos segundos");
+        revisar (suenan (8.0) > 16 && ! o.estaCallado() && ! o.listaEnDuda(), "no regresa cuando ya la leyo, o duda de una lista abierta en silencio");
+
+        // A media nota: tocar() revisa que ninguna se quede colgada.
+        tocar (o, 4.0, 0.0, 300, {}, [&o] (juce::int64 hechas) { if (hechas > 30000 && hechas < 30400) o.callar(); });
+        revisar (o.estaCallado(), "no se callo a media nota");
+        o.dejarDeCallar();
+        revisar (suenan (4.0) == 16, "Ahora no lo deja callado");
+
+        // La abre por su cuenta con el ritmo sonando.
+        o.vigilarLista();
+        lee (juce::jmax (6.0, (juce::Time::getCurrentTime() - archivo.getLastModificationTime()).inSeconds()));
+        const auto leida = archivo.getLastAccessTime().toMilliseconds();
+        while (juce::Time::currentTimeMillis() < leida)
+            juce::Thread::sleep (20);
+        suenan (1.0);
+        o.vigilarLista();
+        revisar (o.listaEnDuda(), "no nota que la abrio sonando");
+        std::unique_ptr<juce::AudioProcessorEditor> ventana (o.createEditor());
+        auto* ya = buscarBoton (*ventana, txt ("Ya la abr\xc3\xad"));
+        revisar (ya != nullptr && ya->isVisible() && o.estaCallado() && ! o.listaEnDuda() && ! o.omnisphereLeyoLaLista(), "no pide abrirla otra vez");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("cortada.png"));
+
+        // FL cierra la ventana: sigue callado y, al volver, siguen los pasos.
+        ventana.reset();
+        revisar (suenan (4.0) == 0, "al cerrar la ventana vuelve a sonar");
+        ventana.reset (o.createEditor());
+        revisar (buscarBoton (*ventana, txt ("Ya la abr\xc3\xad"))->isVisible(), "callado y sin decir por que");
+        buscarBoton (*ventana, "Ahora no")->onClick();
+        revisar (! o.estaCallado() && suenan (4.0) == 16, "Ahora no no regresa el sonido");
     }
 
     // La ventana.

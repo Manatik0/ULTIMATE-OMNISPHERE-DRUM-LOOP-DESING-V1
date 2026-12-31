@@ -98,6 +98,16 @@ public:
     void reponerLista();                                        // si otro proyecto puso la suya encima
     void yaAbrioLista();
     bool dejarLaDeAntes();                                      // si al final no la abre
+    // Una nota que le entra a Omnisphere mientras abre la lista se la corta. Mientras se ven los
+    // pasos el plugin no manda nada, y vuelve solo un rato después de que la leyó.
+    void callar()                                               { silencio = callado; }
+    void sonarPronto();                                         // ya la leyó
+    void dejarDeCallar();                                       // no la va a abrir
+    bool estaCallado() const                                    { return silencio != sonando; }
+    bool esperaLectura() const                                  { return silencio == callado; }
+    // La abrió por su cuenta con el ritmo sonando: puede haber quedado cortada.
+    bool listaEnDuda() const                                    { return enDuda; }
+    void vigilarLista();                                        // se llama sola
     // Lo que Omnisphere todavía no trae: el instrumento de una pista, si lo cambió, o librerías,
     // si su lista es de antes, si las instaló después o si la pista es de Otro.
     juce::StringArray loQueFalta (int pista) const;
@@ -191,6 +201,9 @@ private:
     // Cada vuelta de cada pista se deshace por separado.
     struct Vuelta { int patron = -1; std::int64_t numero = -1; std::uint32_t tanda = 0; };
 
+    enum Silencio { sonando, callado, porSonar };
+    void callarBloque (juce::MidiBuffer& midi, int muestras);
+    void apuntarNotas (const juce::MidiBuffer& midi);
     void timerCallback() override;
     bool escribirGolpe (const Grabado& golpe);
     Foto tomarFoto() const                                      { return tomarFoto (numPatronEnPantalla()); }
@@ -235,6 +248,11 @@ private:
     std::atomic<bool> porAbrir { false };
     std::atomic<bool> estrenando { true };                          // recién puesto, o de la plantilla
     std::atomic<juce::int64> listaEscrita { 0 };                    // hora de su archivo, para reconocerlo
+    std::atomic<int> silencio { sonando };
+    std::atomic<bool> enDuda { false };
+    std::atomic<juce::int64> ultimaNota { 0 };                      // a qué hora salió
+    std::atomic<juce::int64> lecturaVista { -1 };                   // la última de la lista; -1 = no se ha visto
+    int vueltasDelReloj = 0;
     std::array<std::atomic<int>, motor::numPistas> salidas {};
     std::atomic<bool> pedirSalidas { false };                       // que se las diga todas a Omnisphere
     std::atomic<int> canalDeOmnisphere { 1 };
@@ -271,6 +289,7 @@ private:
     std::uint32_t tanda = 0;        // sube cada vez que el tiempo vuelve a empezar
     struct Orden { int lugar = -1, faltan = 0; bool porPrender = false; int canal() const { return sonidos::Lista::primerCanal + lugar / 128; } };
     std::array<Orden, motor::numPistas> mandadas;
+    int faltanPorSonar = -1;        // muestras
     struct Prueba { int faltan = 0, nota = 60; bool suena = false; };   // faltan: muestras
     std::array<Prueba, motor::numPistas> pruebas;
 

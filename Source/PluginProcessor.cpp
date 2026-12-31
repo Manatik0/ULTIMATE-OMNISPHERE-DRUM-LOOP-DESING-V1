@@ -17,6 +17,8 @@ constexpr int primerPad = 36;           // los del Akai MPK Mini 3, como viene d
 constexpr double negrasPorCompas = motor::pasosPorCompas * motor::negrasPorPaso;
 constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
 constexpr int largoDeOrden = 1000;      // muestras
+constexpr double esperaPorSonar = 2.0;  // segundos desde que Omnisphere leyó la lista
+constexpr int vecesPorSegundo = 2;      // que revisa si la leyó
 constexpr auto abreLaLista = "Primero abre tu lista en Omnisphere. Los pasos están en Librerías.";
 constexpr auto comoSepararlas = " Si no se separa, en la ventana de Omnisphere: Processing > Auto map outputs.";
 constexpr double esperaDePrueba = 0.35, largoDePrueba = 0.4;    // segundos; Omnisphere tarda 0.1 en cambiar
@@ -137,6 +139,7 @@ OchoProcessor::OchoProcessor()
     carpetaDePatrones = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                             .getChildFile ("Ultimate Omni Drum Design").getChildFile ("Patrones");
     carpetaDeOmnisphere = sonidos::carpetaDeFabrica();
+    startTimerHz (vecesPorSegundo);
 }
 
 bool OchoProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -153,9 +156,53 @@ void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     buffer.clear();
 
     const int muestras = buffer.getNumSamples();
+
+    if (estaCallado() && ! isNonRealtime())
+    {
+        callarBloque (midi, muestras);
+        return;
+    }
+
     mandarOrdenes (midi, muestras);
     tocarBloque (midi, muestras);
     prenderOrdenes (midi);
+    apuntarNotas (midi);
+}
+
+// Apaga lo que estaba prendido y ya no manda nada. Las órdenes se quedan esperando.
+void OchoProcessor::callarBloque (juce::MidiBuffer& midi, int muestras)
+{
+    detener (midi);
+    callarPruebas (midi);
+
+    for (auto& orden : mandadas)
+    {
+        if (orden.lugar >= 0 && ! orden.porPrender)
+            midi.addEvent (juce::MidiMessage::noteOff (orden.canal(), orden.lugar % 128), 0);
+
+        orden = {};
+    }
+
+    if (silencio != porSonar)
+        faltanPorSonar = -1;
+    else if (faltanPorSonar < 0)
+        faltanPorSonar = juce::roundToInt (getSampleRate() * esperaPorSonar);
+    else if ((faltanPorSonar -= muestras) <= 0)
+    {
+        int antes = porSonar;
+        silencio.compare_exchange_strong (antes, sonando);
+        faltanPorSonar = -1;
+    }
+}
+
+void OchoProcessor::apuntarNotas (const juce::MidiBuffer& midi)
+{
+    for (const auto meta : midi)
+        if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
+        {
+            ultimaNota = juce::Time::currentTimeMillis();
+            return;
+        }
 }
 
 void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
@@ -661,10 +708,47 @@ void OchoProcessor::grabar (bool prendido)
 
 void OchoProcessor::timerCallback()
 {
-    if (! grabando)
-        stopTimer();
+    if (! grabando && getTimerInterval() < 1000 / vecesPorSegundo)
+        startTimerHz (vecesPorSegundo);
 
     escribirLoGrabado();
+
+    if (++vueltasDelReloj % (grabando ? 15 : 1) == 0)
+        vigilarLista();
+}
+
+void OchoProcessor::sonarPronto()
+{
+    int antes = callado;
+    silencio.compare_exchange_strong (antes, porSonar);
+}
+
+void OchoProcessor::dejarDeCallar()
+{
+    int antes = callado;
+    silencio.compare_exchange_strong (antes, sonando);
+}
+
+// Funciona con la ventana cerrada: FL la cierra al ir a Omnisphere.
+void OchoProcessor::vigilarLista()
+{
+    if (listaDeSonidos()->cuantos() == 0)
+        return;
+
+    const bool laLeyo = omnisphereLeyoLaLista();
+
+    if (silencio == callado && laLeyo)
+        sonarPronto();
+
+    const auto leida = laLeyo ? sonidos::archivoDeLista (carpetaDeOmnisphere).getLastAccessTime().toMilliseconds() : 0;
+    const auto vista = lecturaVista.exchange (leida);
+
+    // Medio segundo de margen: la hora de la nota es la de su bloque.
+    if (vista >= 0 && leida > vista && ultimaNota >= leida - 500)
+    {
+        enDuda = true;
+        ++cambios;
+    }
 }
 
 void OchoProcessor::escribirLoGrabado()
@@ -962,6 +1046,8 @@ bool OchoProcessor::escribirLista (const sonidos::Lista& cual)
         return false;
 
     listaEscrita = archivo.getLastModificationTime().toMilliseconds();
+    lecturaVista = 0;
+    enDuda = false;
     return true;
 }
 
@@ -1025,7 +1111,9 @@ void OchoProcessor::yaAbrioLista()
     }
 
     porAbrir = false;
+    enDuda = false;
     pedirSalidas = true;
+    sonarPronto();
     avisarCambio();
 }
 
@@ -2242,6 +2330,9 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     estrenando = (bool) raiz["estrenar"];       // un proyecto de antes no lo trae: ya está empezado
     porAbrir = (bool) raiz["porAbrir"];
     listaEscrita = (juce::int64) raiz["listaEscrita"];
+    lecturaVista = -1;
+    enDuda = false;
+    silencio = sonando;
     pedirSalidas = false;       // Omnisphere ya las trae en el proyecto
     canalDeOmnisphere = juce::jmax (0, (int) raiz.getProperty ("canalDeOmnisphere", 1));
 
