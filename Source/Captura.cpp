@@ -420,32 +420,22 @@ void* Captura::ventanaDelMouse()
     return apretado && GetCursorPos (&punto) ? WindowFromPoint (punto) : nullptr;
 }
 
-// FL les llama así por dentro: TStepSeqForm es el Channel Rack y TFXForm el Mixer (el playlist es
-// TEventEditForm). Lo que está bajo el mouse casi siempre es una parte de ellas.
-Captura::Cayo Captura::dondeCayo (void* ventana, const juce::Component& deDonde)
+// FL les llama así por dentro. Lo que está bajo el mouse casi siempre es una parte de ellas.
+Captura::Cayo Captura::dondeCayo (void* ventana)
 {
-    DWORD proceso = 0;
-    GetWindowThreadProcessId ((HWND) ventana, &proceso);
-
-    if (ventana == nullptr || proceso != GetCurrentProcessId())
-        return afuera;
-
-    const auto* peer = deDonde.getPeer();
-    const auto nuestra = peer != nullptr ? (HWND) peer->getNativeHandle() : nullptr;
-
     for (auto esta = (HWND) ventana; esta != nullptr; esta = GetAncestor (esta, GA_PARENT))
     {
         wchar_t clase[32] {};
         GetClassNameW (esta, clase, 32);
 
-        if (esta == nuestra)
-            return afuera;
+        if (std::wcscmp (clase, L"TEventEditForm") == 0)
+            return enElPlaylist;
 
         if (std::wcscmp (clase, L"TStepSeqForm") == 0 || std::wcscmp (clase, L"TFXForm") == 0)
             return enElRack;
     }
 
-    return enFL;
+    return afuera;
 }
 
 // Con decimales: lo que pasa de 0 dB no se recorta.

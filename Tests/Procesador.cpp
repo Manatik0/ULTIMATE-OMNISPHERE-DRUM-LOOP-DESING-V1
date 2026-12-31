@@ -2845,12 +2845,13 @@ void probarDondeCae()
 {
     juce::Component nuestra;
     nuestra.addToDesktop (0);
-    const VentanaDeFL rack (L"TStepSeqForm"), mixer (L"TFXForm"), playlist (L"TEventEditForm");
-    const auto cae = [&] (void* ventana) { return Captura::dondeCayo (ventana, nuestra); };
-    revisar (rack.parte != nullptr && mixer.parte != nullptr && playlist.parte != nullptr, "no se hicieron las ventanas");
+    const VentanaDeFL rack (L"TStepSeqForm"), mixer (L"TFXForm"), playlist (L"TEventEditForm"), fondo (L"TWPControl");
+    const auto cae = [] (void* ventana) { return Captura::dondeCayo (ventana); };
+    revisar (rack.parte != nullptr && mixer.parte != nullptr && playlist.parte != nullptr && fondo.parte != nullptr, "no se hicieron las ventanas");
     revisar (cae (rack.entera) == Captura::enElRack && cae (rack.parte) == Captura::enElRack, "no reconoce el Channel Rack");
     revisar (cae (mixer.entera) == Captura::enElRack && cae (mixer.parte) == Captura::enElRack, "no reconoce el Mixer");
-    revisar (cae (playlist.entera) == Captura::enFL && cae (playlist.parte) == Captura::enFL, "no reconoce el playlist");
+    revisar (cae (playlist.entera) == Captura::enElPlaylist && cae (playlist.parte) == Captura::enElPlaylist, "no reconoce el playlist");
+    revisar (cae (fondo.entera) == Captura::afuera && cae (fondo.parte) == Captura::afuera, "cuenta el fondo de FL");
     revisar (cae (nuestra.getPeer()->getNativeHandle()) == Captura::afuera, "cuenta la ventana del plugin");
     revisar (cae (GetShellWindow()) == Captura::afuera && cae (nullptr) == Captura::afuera, "cuenta otro programa");
 }
@@ -3014,7 +3015,7 @@ void probarAudio (const juce::File& carpeta)
             revisar (cambia (enElRack) && juce::exactlyEqual (modo(), 0.0f), "en el Channel Rack no avisa, o se calla");
             const auto afuera = fotoDeAudio (ocho, carpeta.getChildFile ("audio-afuera.png"), Captura::afuera);
             revisar (! cambia (afuera) && juce::exactlyEqual (modo(), 0.0f), "soltado afuera cambia algo");
-            fotoDeAudio (ocho, carpeta.getChildFile ("audio-en-el-playlist.png"), Captura::enFL);
+            fotoDeAudio (ocho, carpeta.getChildFile ("audio-en-el-playlist.png"), Captura::enElPlaylist);
             revisar (juce::exactlyEqual (modo(), 1.0f), "en el playlist no se calla");
             poner (ocho, "modo", 0.0f);
         }

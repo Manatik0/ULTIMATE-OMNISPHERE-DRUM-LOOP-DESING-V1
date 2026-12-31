@@ -26,10 +26,11 @@ public:
 
     ~Captura()                                  { cancelar(); }
 
-    // En qué ventana se suelta lo que se arrastra. Afuera es la del plugin o la de otro programa. En
-    // el Channel Rack y en el Mixer, FL lo pone en un sampler, que lo toca más bajo que el playlist.
-    enum Cayo { afuera, enFL, enElRack };
-    static Cayo dondeCayo (void* ventana, const juce::Component& deDonde);
+    // En qué ventana de FL se suelta lo que se arrastra. Solo en el playlist queda como clip: en el
+    // Channel Rack y en el Mixer, FL lo pone en un sampler, que lo toca más bajo. Afuera es todo lo
+    // demás, también el fondo de FL, donde no pone nada.
+    enum Cayo { afuera, enElPlaylist, enElRack };
+    static Cayo dondeCayo (void* ventana);
     static void* ventanaDelMouse();             // nada, si ya no hay un botón apretado
 
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---

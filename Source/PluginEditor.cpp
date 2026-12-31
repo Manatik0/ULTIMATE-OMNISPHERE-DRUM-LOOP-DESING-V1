@@ -515,9 +515,12 @@ public:
         juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this,
             [seguro = juce::Component::SafePointer<PanelDeAudio> (this)]
             {
-                // Escape lo cancela con el botón todavía apretado.
-                if (seguro != nullptr)
-                    seguro->handleCommandMessage (Captura::ventanaDelMouse() != nullptr ? Captura::afuera : seguro->sobre);
+                if (seguro == nullptr)
+                    return;
+
+                // Escape lo cancela con el botón todavía apretado: el timer no alcanzó a pararse.
+                const bool cancelado = seguro->isTimerRunning() && Captura::ventanaDelMouse() != nullptr;
+                seguro->handleCommandMessage (cancelado ? Captura::afuera : seguro->sobre);
             });
         sobre = Captura::afuera;
         startTimer (10);
@@ -529,7 +532,7 @@ public:
     {
         stopTimer();
 
-        if (cayo == Captura::enFL)
+        if (cayo == Captura::enElPlaylist)
             ocho.callarPorElAudio();
 
         if (cayo == Captura::enElRack)
@@ -586,13 +589,18 @@ public:
 
 private:
     // JUCE avisa que se soltó hasta que FL ya cargó los audios, y para entonces el mouse puede andar
-    // en otro lado. Por eso se apunta qué trae debajo mientras el botón sigue apretado.
+    // en otro lado. Por eso se apunta qué trae debajo mientras el botón sigue apretado. Lo que se pique
+    // después no cuenta: en el nombre de un track, FL pregunta qué hacer antes de avisar.
     void timerCallback() override
     {
         if (auto* ventana = Captura::ventanaDelMouse())
         {
-            sobre = Captura::dondeCayo (ventana, *this);
+            sobre = Captura::dondeCayo (ventana);
             lugar = juce::Desktop::getMousePosition();
+        }
+        else
+        {
+            stopTimer();
         }
     }
 
