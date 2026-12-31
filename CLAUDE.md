@@ -33,8 +33,9 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Instrumento por pista: siguen siendo 8 y cada una se cambia con clic en su dibujo (también Shaker, Percusión, Bajo, Efecto u Otro). El bajo toca una sola nota por pista y dura hasta su siguiente golpe, máximo un tiempo. Ni los géneros ni "Nuevo ritmo" tocan los golpes de Shaker, Bajo, Efecto y Otro.
 - Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
 - Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps. Los 8 sonidos van en un solo banco de pads. Los tocó todos y dijo que suenan a tiempo y caen donde los toca.
-- Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca.
+- Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca. En una plantilla que no es la nuestra salen todas juntas, por el canal que él le ponga a Omnisphere.
 - Plantilla de FL (30 de diciembre de 2026): cada rola nueva empieza lista para hacer ritmo, sin librerías ni sonidos puestos. La pista 8 es Bajo y no Ride, y trae 8 patrones de FL, "Batería A" a "Batería H", para armar la rola en el playlist con el plugin en Canción.
+- En cualquier otra plantilla (30 de diciembre de 2026): se agregan Omnisphere y el plugin juntos, ya conectados, y también abre vacío. Escoge librerías, "Nuevos sonidos" y listo.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -63,7 +64,7 @@ Clic: prende o apaga. Arrastrar: pinta. Clic derecho: fuerza, probabilidad y red
 1. El plugin va en el Channel Rack como instrumento. En su ventana, ajustes del wrapper > **Settings** > MIDI > **Output port**: un número que no usen sus MIDI Out de ahora, por ejemplo 20.
 2. En la ventana de Omnisphere, el mismo lugar, **Input port**: el mismo número.
 3. En Omnisphere las partes 1 a 8 ya escuchan los canales 1 a 8 de fábrica. Live Mode y Stack Mode van apagados, porque con ellos todas las partes responden a un solo canal.
-4. Para mezclar cada sonido aparte: en el wrapper de Omnisphere, **Processing** > **Auto map outputs**, una vez por plantilla. FL pone sus 8 salidas (OUT A a H) en canales seguidos del Mixer, a partir del de Omnisphere. De fábrica todas las partes salen por OUT A; el plugin las reparte al picar "Ya la abrí" y cada pista escoge entre esos 8 canales.
+4. Para mezclar cada sonido aparte: en el wrapper de Omnisphere, **Processing** > **Auto map outputs**, una vez por plantilla. FL pone sus 8 salidas (OUT A a H) en canales seguidos del Mixer, a partir del de Omnisphere. De fábrica todas las partes salen por OUT A; el plugin las reparte al picar "Ya la abrí" y cada pista escoge entre esos 8 canales. Las salidas no siguen al canal: si Omnisphere cambia de canal del Mixer, hay que picar otra vez Auto map outputs. FL no crea canales para las que no caben y las deja en "---", que es el canal de Omnisphere.
 5. Así quedó en `prueba 888 - Omni Drum.flp` (30 de diciembre de 2026): Omnisphere en la pista 1 del Mixer y, con Auto map outputs, OUT A a H en las pistas 1 a 8. Snare y Clap van a BusCajas (10); los dos hats, Crash y Ride a BusPlatos (11); Kick, Tom y los dos buses a BATERIA (12), y esa al Master.
 
 FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre del `.vst3`, los proyectos guardados dicen que falta, aunque se vuelva a buscar. No lo cambies otra vez.
@@ -78,6 +79,16 @@ Se abre con **Archivo > Nuevo desde plantilla > Ultimate Omni Drum Design** y es
 - `python Tests/plantilla.py "<plantilla.flp>"` la revisa sin tocarla, y ahí se ve cómo se lee un `.flp`.
 - Para cambiarla: rola nueva desde ella, el cambio y **Archivo > Guardar como plantilla...** con el mismo nombre. Después de eso FL sigue trabajando sobre la plantilla: no le des Guardar.
 - El `.flp` lleva por dentro el nombre de su licencia de FL: no va a Git ni se publica.
+
+## En cualquier otra plantilla
+
+En el **+** del Channel Rack hay dos canales ya conectados entre ellos: **Omnisphere para batería** y **Ultimate Omni Drum Design**. Probados en FL Studio 2026 el 30 de diciembre de 2026, en una rola nueva de su plantilla Manuel-Serum-Omni.
+
+- Traen lo mismo que la plantilla: el puerto 4, la lista de las 22 librerías ya abierta, las partes calladas y **Recibe notas de** el MPK. Sus otras plantillas y rolas usan los puertos 1, 2, 10 y 11, así que el 4 no estorba. Los dos canales van por el mismo puerto: en una rola que ya los trae no se agregan otra vez.
+- Todo sale junto, por el canal del Mixer que él le ponga a Omnisphere, para no caer sobre los suyos: Manuel-Serum-Omni tiene 16 canales y no hay 8 libres seguidos. En la columna Mixer el plugin enseña un guion hasta que se le dice en cuál está. Para separar una pista, se le escoge otro canal y luego Auto map outputs.
+- Son dos `.fst` en `Documentos\Image-Line\FL Studio\Presets\Plugin database\Generators`: el canal completo, guardado por FL desde la plantilla y con las salidas cambiadas. El del plugin tomó el lugar del favorito que FL hizo el 30 de diciembre de 2026, que está respaldado en las notas. No llevan la licencia de FL.
+- FL les pone el nombre del archivo y los manda al Master. Lee esa carpeta al abrirse; con FL abierto, al abrir y cerrar el Browser.
+- Si cambia algo de lo que trae la plantilla (las pistas, la lista o el puerto), hay que hacerlos de nuevo: en las notas, `plantilla-de-fl\sueltos.py`.
 
 ## Su MPK Mini 3
 
@@ -208,7 +219,7 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - Las órdenes son las notas de los canales 9 a 16, donde ninguna parte escucha: caben 1,024 sonidos. En el archivo `Ch` y `PN` (la parte) cuentan desde 0 y manda `PN`, no el canal.
 - Si la nota se prende y se apaga en la misma muestra, Omnisphere no obedece. Tampoco si lo que se apaga ahí mismo, después, es otra nota con ese número en cualquier canal: 0 de 25; una muestra más tarde, o apagada antes, 25 de 25. Pasaba al cambiar sonidos mientras sonaba el Bajo. Por eso las órdenes se apagan en otro bloque, al principio, y se prenden al final (`prenderOrdenes`).
 - Los nombres se escriben igual que en sus archivos `.db`: `&`, `<`, `>`, `"` y `'` van con su número (`&#62;`). Algunos acaban en espacio.
-- Con `n` sonidos en la lista, FL se detiene unos `0.4 + 2.9e-6 × n²` segundos al abrir el proyecto.
+- Con `n` sonidos en la lista, FL se detiene unos `0.4 + 2.9e-6 × n²` segundos al abrir el proyecto. Se midió fuera de FL: con 1,024 da 3.4, y en FL la plantilla se detuvo 2.
 - La lista trae los sonidos de todas las librerías (`Lista::completa`), así que escoger otras no obliga a abrir otra: con Ride son 711 y con Bajo en la 8 se llena, 1,024. Si no caben, ceden las pistas que traen más (Bajo y Otro), por turnos entre las librerías. De Otro hay 25 mil: esas pistas solo traen las librerías escogidas, repartidas entre sus grupos (`gruposDeOtro`), y agregar una sí pide abrir la lista nueva, igual que cambiarle el instrumento a una pista o usar una librería instalada después.
 - Las listas de antes solo traen las librerías que él había escogido y siguen sirviendo. Si escoge otra, el plugin dice cuál falta y pide abrir la nueva.
 - Quedan fuera los que traen su propio ritmo (carpetas con "BPM", unos 5,000) y los 12 "Pseudo Kits".
@@ -217,12 +228,13 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - Muchos sonidos vienen con el mismo nombre en varias librerías (256 entre Analog Vibes y Electronic Production) y solo cambian de volumen o ajustes. En la lista van una vez, el de la primera librería por nombre, y `Sonido::tambien` dice en cuáles otras viene. Por eso Omnisphere puede enseñarlo con el prefijo de otra librería.
 - La salida de cada parte (`out0` a `out7`; 0 es OUT A y 7 es OUT H) se cambia con un control de la misma lista: canal 16, controles 102 a 109. Lleva una tabla de 8 renglones, porque sin ella la parte N no baja de la salida N. `CapCC` es el valor MIDI desde el que cuenta el renglón y `CapV` los bits del float `(salida + 0.5) / 50` en hexadecimal. Con notas no sirve: al soltarlas, la parte regresa a OUT A.
 - Las salidas se mandan al picar "Ya la abrí" y al escoger un canal, nunca al abrir el proyecto: Omnisphere ya las trae. Cambiar de sonido no las mueve. Las listas hechas antes de esto no traen los controles y hay que hacerlas otra vez.
-- El plugin no puede saber en qué canal del Mixer está Omnisphere. Enseña del 1 al 8 y, si está en otro, se le dice en el menú del número.
+- El plugin no puede saber en qué canal del Mixer está Omnisphere. Enseña del 1 al 8 y, si está en otro, se le dice en el menú del número. Con `canalDeOmnisphere` en 0 no lo sabe y enseña un guion: así vienen los canales para otras plantillas.
 - FL cierra la ventana del plugin al abrir la de Omnisphere. Por eso, si falta abrir la lista, los pasos salen solos al volver.
 - El plugin nota solo si Omnisphere ya abrió la lista: la hora de lectura del archivo queda más de 2 segundos después de la de escritura. Si pica "Ya la abrí" antes de eso, avisa y se queda en los pasos; a la segunda le cree. Cualquier programa que lea el archivo cuenta, también el `ls` de Git Bash en esa carpeta: las horas se ven con `os.stat` de Python.
 - Para ver qué lista trae de verdad: clic derecho en Omnisphere > MIDI Learn and Automation > Show Current Assignments, que escribe `%LOCALAPPDATA%\Spectrasonics\MidiLearnReport.html`. También va escrita dentro del `.flp`, entre `<MIDIlearn2>` y `</MIDIlearn2>`.
 - Quedan fuera de la lista los sonidos con su arpegiador prendido (589 de 30,417; lo dice `ArpOnOff` al principio de cada uno en su `.db`) y 35 que no se oyen, o casi, con un golpe corto (15 nombres, en `seCalla`). Quedan 29,793. Las listas hechas antes de 83efdb2 los siguen ofreciendo.
 - Un Omnisphere recién puesto trae 8 partes "Default", que sí suenan, y todas salen por OUT A.
+- Al abrir su ventana, el Omnisphere de Manuel avisa "Magnification cannot exceed the size of the monitor". Le pasa también en sus rolas de antes: se quita con **Aceptar** y no es del plugin.
 - El plugin no sabe qué sonido trae Omnisphere hasta que él pone uno. Al cambiar el instrumento de una pista, Omnisphere se queda con el que traía hasta que se escoge otro.
 - `motor::Tipo` se guarda como número: los instrumentos nuevos van al final.
 
@@ -257,5 +269,5 @@ Si la fase 2 falla, confirma puertos y canales y prueba el plugin en el AudioPlu
 - `pluginval --strictness-level 5 <ruta del .vst3>` pasa sin errores (github.com/Tracktion/pluginval).
 - `Tests/plantilla.py` revisa la plantilla de FL.
 - `OchoProcesador <carpeta> <parte>` corre una de sus 5 partes, y se pueden lanzar a la vez en la misma carpeta. Sin el número, corre todas. `OchoHost` usa el `estado.bin` que deja la parte 3.
-- Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, uno que lee lo que el plugin guardó en un `.flp` y los que armaron la plantilla, con un respaldo de ella. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
+- Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, uno que lee lo que el plugin guardó en un `.flp` y los que armaron la plantilla y los dos canales del **+**, con sus respaldos. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
 - Que suene, que el groove se sienta bien y que no haya retraso solo lo confirma Manuel oyendo en FL. No lo des por hecho.

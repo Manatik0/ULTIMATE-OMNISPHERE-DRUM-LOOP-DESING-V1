@@ -1591,6 +1591,30 @@ void probarSonidos (const juce::File& carpeta)
         revisar (ocho.repartirEnElMixer() == "Cada pista sale por su propio canal del Mixer, del 1 al 8.", "mensaje al repartir");
         correr (ocho, 4, 512);
         revisar (salidas == propias, "no reparte las pistas");
+
+        // Agregado a otra plantilla: salen juntas y no se sabe por cual canal hasta que el lo dice.
+        const auto ayuda = juce::String ("Auto map outputs");
+        for (int i = 0; i < motor::numPistas; ++i)
+            revisar (! ocho.mandarAlMixer (i, 0).contains (ayuda), "explica como separarlas al juntarlas");
+        ocho.ponerCanalDeOmnisphere (0);
+        correr (ocho, 4, 512);
+        revisar (salidas == Salidas { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 0 }, { 6, 0 }, { 7, 0 } } && ocho.salenJuntas() && ! ocho.sabeSuCanal(),
+                 "no salen juntas");
+        ocho.getStateInformation (estado);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        revisar (! copia.sabeSuCanal() && copia.salenJuntas(), "al guardar inventa el canal de Omnisphere");
+        copia.ponerCanalDeOmnisphere (9);
+        revisar (copia.sabeSuCanal() && copia.canalDelMixer (copia.salidaDePista (7)) == 9, "no toma el canal de Omnisphere");
+        revisar (copia.mandarAlMixer (1, 1) == "Snare sale por el canal 10 del Mixer. Si no se separa, en la ventana de Omnisphere: Processing > Auto map outputs.",
+                 "no explica como separarlas");
+        revisar (! copia.mandarAlMixer (2, 2).contains (ayuda) && ! copia.mandarAlMixer (2, 1).contains (ayuda), "repite como separarlas");
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        copia.ponerCanalDeOmnisphere (9);
+        revisar (copia.repartirEnElMixer().startsWith ("Cada pista sale por su propio canal del Mixer, del 9 al 16. Si no se separa")
+                 && ! copia.repartirEnElMixer().contains (ayuda), "mensaje al separarlas");
+        ocho.ponerCanalDeOmnisphere (1);
+        ocho.repartirEnElMixer();
+        correr (ocho, 4, 512);
     }
 
     // Las flechas, en Stop: una orden y luego el sonido, con cualquier tamano de bloque.
@@ -2340,6 +2364,9 @@ void probarSonidos (const juce::File& carpeta)
         o.ponerCanalDeOmnisphere (20);
         revisar (pasa ([&] { return numeroDe (0)->getButtonText() == "20" && numeroDe (4)->getButtonText() == "23" && juce::exactlyEqual (numeroDe (4)->getAlpha(), 1.0f); }),
                  "la ventana dice otro canal del Mixer");
+        o.ponerCanalDeOmnisphere (0);
+        revisar (pasa ([&] { return numeroDe (0)->getButtonText() == juce::String::fromUTF8 ("\xe2\x80\x93") && numeroDe (4)->getButtonText() == numeroDe (0)->getButtonText(); }),
+                 "la ventana inventa un canal del Mixer");
         o.ponerCanalDeOmnisphere (1);
         o.repartirEnElMixer();
         despues->onClick();

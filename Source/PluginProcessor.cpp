@@ -18,6 +18,7 @@ constexpr double negrasPorCompas = motor::pasosPorCompas * motor::negrasPorPaso;
 constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
 constexpr int largoDeOrden = 1000;      // muestras
 constexpr auto abreLaLista = "Primero abre tu lista en Omnisphere. Los pasos están en Librerías.";
+constexpr auto comoSepararlas = " Si no se separa, en la ventana de Omnisphere: Processing > Auto map outputs.";
 constexpr double esperaDePrueba = 0.35, largoDePrueba = 0.4;    // segundos; Omnisphere tarda 0.1 en cambiar
 constexpr double largoDePruebaDeOtro = 1.5;     // un pad o una voz tarda en entrar
 
@@ -1046,11 +1047,17 @@ bool OchoProcessor::dejarLaDeAntes()
     return true;
 }
 
+bool OchoProcessor::salenJuntas() const
+{
+    return std::all_of (salidas.begin(), salidas.end(), [this] (const auto& salida) { return salida.load() == salidas[0].load(); });
+}
+
 juce::String OchoProcessor::mandarAlMixer (int pista, int salida)
 {
     if (! puedeCambiarSalidas())
         return txt (abreLaLista);
 
+    const bool juntas = salenJuntas();
     salidas[(size_t) pista] = juce::jlimit (0, sonidos::Lista::numSalidas - 1, salida);
     pedirSalidas = true;
     avisarCambio();
@@ -1061,7 +1068,8 @@ juce::String OchoProcessor::mandarAlMixer (int pista, int salida)
             junto.add (nombreDePista (i));
 
     return nombreDePista (pista) + " sale por el canal " + juce::String (canalDelMixer (salidaDePista (pista))) + " del Mixer"
-         + (junto.isEmpty() ? juce::String() : ", junto con " + junto.joinIntoString (", ")) + ".";
+         + (junto.isEmpty() ? juce::String() : ", junto con " + junto.joinIntoString (", ")) + "."
+         + (juntas && ! salenJuntas() ? comoSepararlas : "");
 }
 
 juce::String OchoProcessor::repartirEnElMixer()
@@ -1069,18 +1077,20 @@ juce::String OchoProcessor::repartirEnElMixer()
     if (! puedeCambiarSalidas())
         return txt (abreLaLista);
 
+    const bool juntas = salenJuntas();
+
     for (int i = 0; i < numPistas; ++i)
         salidas[(size_t) i] = i;
 
     pedirSalidas = true;
     avisarCambio();
     return "Cada pista sale por su propio canal del Mixer, del " + juce::String (canalDelMixer (0)) + " al "
-         + juce::String (canalDelMixer (numPistas - 1)) + ".";
+         + juce::String (canalDelMixer (numPistas - 1)) + "." + (juntas ? comoSepararlas : "");
 }
 
 void OchoProcessor::ponerCanalDeOmnisphere (int canal)
 {
-    canalDeOmnisphere = juce::jmax (1, canal);
+    canalDeOmnisphere = juce::jmax (0, canal);
     avisarCambio();
 }
 
@@ -2233,7 +2243,7 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     porAbrir = (bool) raiz["porAbrir"];
     listaEscrita = (juce::int64) raiz["listaEscrita"];
     pedirSalidas = false;       // Omnisphere ya las trae en el proyecto
-    canalDeOmnisphere = juce::jmax (1, (int) raiz["canalDeOmnisphere"]);
+    canalDeOmnisphere = juce::jmax (0, (int) raiz.getProperty ("canalDeOmnisphere", 1));
 
     generoElegido = nombresDeGeneros().indexOf (raiz["genero"].toString());
 

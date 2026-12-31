@@ -1184,7 +1184,6 @@ public:
             addAndMakeVisible (fila.dinamica);
 
             fila.mixer.setComponentID ("mixer" + juce::String (i + 1));
-            fila.mixer.setTooltip ("Canal del Mixer por el que sale la pista");
             fila.mixer.onClick = [this, i] { menuDelMixer (i); };
             addAndMakeVisible (fila.mixer);
         }
@@ -1600,7 +1599,8 @@ private:
             fila.sonido.setTooltip (sonido.nombre.isNotEmpty() ? sonido.corto() + " (" + ocho.libreriaDe (sonido) + ")" : juce::String());
             fila.antes.setAlpha (tiene ? 1.0f : 0.45f);
             fila.despues.setAlpha (tiene ? 1.0f : 0.45f);
-            fila.mixer.setButtonText (juce::String (ocho.canalDelMixer (ocho.salidaDePista (i))));
+            fila.mixer.setButtonText (ocho.sabeSuCanal() ? juce::String (ocho.canalDelMixer (ocho.salidaDePista (i))) : txt ("–"));
+            fila.mixer.setTooltip (ocho.sabeSuCanal() ? "Canal del Mixer por el que sale la pista" : "Sale por el canal del Mixer donde pongas Omnisphere");
             fila.mixer.setAlpha (conMixer ? 1.0f : 0.45f);
 
             if (! fila.nombre.isBeingEdited())
@@ -1860,9 +1860,10 @@ private:
         }
 
         juce::PopupMenu menu, desde;
-        menu.addSectionHeader ("Canal del Mixer para " + ocho.nombreDePista (pista));
+        menu.addSectionHeader (ocho.sabeSuCanal() ? "Canal del Mixer para " + ocho.nombreDePista (pista)
+                                                  : juce::String ("Todas salen juntas, por el canal de Omnisphere"));
 
-        for (int s = 0; s < sonidos::Lista::numSalidas; ++s)
+        for (int s = 0; s < sonidos::Lista::numSalidas && ocho.sabeSuCanal(); ++s)
         {
             juce::StringArray quienes;
 
@@ -1876,14 +1877,18 @@ private:
 
         for (int canal = 1; canal <= 100; ++canal)
         {
-            desde.addItem (200 + canal, juce::String (canal), true, canal == ocho.canalDelMixer (0));
+            desde.addItem (200 + canal, juce::String (canal), true, ocho.sabeSuCanal() && canal == ocho.canalDelMixer (0));
 
             if (canal % 20 == 0 && canal < 100)
                 desde.addColumnBreak();
         }
 
-        menu.addSeparator();
-        menu.addItem (100, "Cada pista en su propio canal");
+        if (ocho.sabeSuCanal())
+        {
+            menu.addSeparator();
+            menu.addItem (100, "Cada pista en su propio canal");
+        }
+
         menu.addSubMenu (txt ("Omnisphere está en el canal"), desde);
         mostrar (menu, filas[(size_t) pista].mixer, [this, pista] (int opcion)
         {

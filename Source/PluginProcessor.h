@@ -127,7 +127,11 @@ public:
     juce::String mandarAlMixer (int pista, int salida);         // regresa el mensaje para el usuario
     juce::String repartirEnElMixer();                           // cada pista por la suya
     int canalDelMixer (int salida) const                        { return canalDeOmnisphere + salida; }
-    void ponerCanalDeOmnisphere (int canal);                    // solo cambia los números que se ven
+    void ponerCanalDeOmnisphere (int canal);                    // solo cambia los números que se ven; 0 = no se sabe
+    // Agregados a otra plantilla no se sabe en qué canal está Omnisphere, y las pistas salen
+    // juntas: FL no crea canales para separarlas.
+    bool sabeSuCanal() const                                    { return canalDeOmnisphere > 0; }
+    bool salenJuntas() const;
 
     // Pads del controlador: cada uno toca su pista, también con FL en Stop. Con Grabar
     // prendido, lo que se toca cae en el paso más cercano de la cuadrícula y las vueltas
