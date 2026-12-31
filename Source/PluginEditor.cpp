@@ -408,6 +408,242 @@ private:
 };
 
 //==============================================================================
+// Captura una vuelta del patrón de cada canal del Mixer y la deja arrastrar al playlist.
+class PanelDeAudio final : public juce::Component
+{
+public:
+    explicit PanelDeAudio (OchoProcessor& o) : ocho (o)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& boton = puntos[(size_t) i];
+            boton.setButtonText (i == 0 ? "Limpio" : "Con efectos");
+            boton.onClick = [this, i] { punto = i; actualizar(); };
+            addAndMakeVisible (boton);
+        }
+
+        capturar.setComponentID ("capturar");
+        capturar.setColour (juce::TextButton::buttonColourId, Colour { 0xff7c5cff });
+        capturar.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        capturar.onClick = [this]
+        {
+            aviso.clear();
+
+            if (ocho.captura.enCurso())
+                ocho.captura.cancelar();
+            else
+                aviso = ocho.capturar();
+
+            actualizar();
+        };
+        carpeta.setButtonText ("Abrir la carpeta");
+        carpeta.onClick = [this]
+        {
+            ocho.captura.carpeta.createDirectory();
+            ocho.captura.carpeta.startAsProcess();
+        };
+        cerrar.setButtonText ("Cerrar");
+        cerrar.onClick = [this] { setVisible (false); };
+        addAndMakeVisible (capturar);
+        addAndMakeVisible (carpeta);
+        addAndMakeVisible (cerrar);
+        setSize (640, 436);
+    }
+
+    void abrir()
+    {
+        aviso.clear();
+
+        if (! ocho.captura.hayPuentes (punto) && ocho.captura.hayPuentes (1 - punto))
+            punto = 1 - punto;
+
+        actualizar();
+        setVisible (true);
+        toFront (false);
+    }
+
+    void actualizar()
+    {
+        capturar.setButtonText (ocho.captura.enCurso() ? "Cancelar" : "Capturar");
+
+        for (int i = 0; i < 2; ++i)
+            puntos[(size_t) i].setToggleState (i == punto, juce::dontSendNotification);
+
+        repaint();
+    }
+
+    juce::Rectangle<int> fila (int canal) const         { return { 16, 116 + canal * 32, 608, 29 }; }
+    juce::Rectangle<int> todas() const                  { return { 16, 382, 300, 38 }; }
+    juce::Rectangle<int> todoJunto() const              { return { 324, 382, 300, 38 }; }
+
+    // Lo que se arrastra desde ese lugar; vacío = nada.
+    juce::StringArray archivosEn (juce::Point<int> p)
+    {
+        if (todas().contains (p))       return ocho.captura.archivosDeTodas (punto);
+        if (todoJunto().contains (p))   return ocho.captura.archivoDeTodoJunto (punto);
+
+        for (int i = 0; i < compartido::numCanales; ++i)
+            if (fila (i).contains (p))
+                return ocho.captura.archivoDe (i, punto);
+
+        return {};
+    }
+
+    void mouseDown (const juce::MouseEvent&) override   { arrastrando = false; }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (arrastrando || e.getDistanceFromDragStart() < 6 || ! sePuedeEn (e.getMouseDownPosition()))
+            return;
+
+        arrastrando = true;
+        const auto archivos = archivosEn (e.getMouseDownPosition());
+
+        if (archivos.isEmpty())
+        {
+            aviso = txt ("No se pudo guardar el audio en Documentos. Revisa que haya espacio en el disco.");
+            repaint();
+            return;
+        }
+
+        juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (sePuedeEn (e.getPosition()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (color::panel);
+        g.fillRoundedRectangle (area, 10.0f);
+        g.setColour (color::acento);
+        g.drawRoundedRectangle (area, 10.0f, 1.5f);
+        g.setFont (letra (18.0f, true));
+        g.drawText ("Audio al playlist", 16, 10, 300, 28, juce::Justification::centredLeft);
+        g.setColour (hayFalla() ? color::alerta : color::texto);
+        g.setFont (letra (14.0f));
+        g.drawText (estado(), 16, 86, 608, 24, juce::Justification::centredLeft);
+
+        for (int i = 0; i < compartido::numCanales; ++i)
+            pintarFila (g, i);
+
+        pintarTodas (g, todas(), "Todas, cada una en su track");
+        pintarTodas (g, todoJunto(), "Todo junto en un solo audio");
+    }
+
+    void resized() override
+    {
+        cerrar.setBounds (540, 12, 84, 28);
+        carpeta.setBounds (402, 12, 130, 28);
+        puntos[0].setBounds (16, 48, 110, 32);
+        puntos[1].setBounds (132, 48, 110, 32);
+        capturar.setBounds (464, 48, 160, 32);
+    }
+
+private:
+    bool hayFalla() const       { return aviso.isNotEmpty() || (ocho.captura.comoVa() == Captura::fallo); }
+
+    bool sePuedeEn (juce::Point<int> p) const
+    {
+        if (todas().contains (p) || todoJunto().contains (p))
+            return ocho.captura.sePuedeArrastrar (punto);
+
+        for (int i = 0; i < compartido::numCanales; ++i)
+            if (fila (i).contains (p))
+                return ocho.captura.pista (i, punto).suena();
+
+        return false;
+    }
+
+    juce::String estado() const
+    {
+        const auto& captura = ocho.captura;
+
+        if (aviso.isNotEmpty())
+            return aviso;
+
+        if (! captura.hayPuentes (punto) && ! captura.sePuedeArrastrar (punto))
+            return txt (punto == 0 ? "Falta poner Omni Drum Audio en la primera ranura de cada canal del Mixer."
+                                   : "Falta poner Omni Drum Audio en la última ranura de cada canal, después de tus efectos.");
+
+        switch (captura.comoVa())
+        {
+            case Captura::esperando:  return txt (ocho.pasoActual < 0 ? "Dale Play en FL. Captura sola en la segunda vuelta del patrón."
+                                                                      : "Espera: captura cuando el patrón vuelva a empezar.");
+            case Captura::capturando: return "Capturando. No le des Stop.";
+            case Captura::lista:      return captura.sePuedeArrastrar (punto) ? "Listo. Arrastra una pista al playlist, o usa los dos de abajo."
+                                                                              : txt ("No se oyó nada. Revisa que tu ritmo suene en el Mixer y captura otra vez.");
+            case Captura::fallo:      return captura.porQueFallo();
+            case Captura::nada:       break;
+        }
+
+        return "Pica Capturar y dale Play en FL.";
+    }
+
+    void pintarFila (juce::Graphics& g, int canal) const
+    {
+        const auto& p = ocho.captura.pista (canal, punto);
+        const bool hay = ocho.captura.hayPuente (canal, punto);
+        const auto r = fila (canal);
+        const auto tono = color::pistas[canal];
+        g.setColour (p.suena() ? color::huecoClaro : color::hueco.withAlpha (hay ? 1.0f : 0.45f));
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+
+        if (! hay && ! p.hay())
+            return;
+
+        g.setColour (tono);
+        g.fillRoundedRectangle (r.toFloat().withWidth (4.0f), 2.0f);
+        g.setColour (color::texto);
+        g.setFont (letra (14.0f, true));
+        g.drawText (p.hay() ? p.nombre : ocho.captura.nombreDelCanal (canal), r.getX() + 14, r.getY(), 150, r.getHeight(), juce::Justification::centredLeft);
+
+        if (! p.hay())
+            return;
+
+        if (! p.suena())
+        {
+            g.setColour (color::tenue);
+            g.setFont (letra (13.0f));
+            g.drawText ("Callada", r.getX() + 176, r.getY(), 200, r.getHeight(), juce::Justification::centredLeft);
+            return;
+        }
+
+        // La forma del sonido, una raya por punto.
+        const int x0 = r.getX() + 176, w = r.getRight() - 10 - x0, total = p.sonido.getNumSamples();
+        const float centro = (float) r.getCentreY(), alta = (float) r.getHeight() * 0.5f - 3.0f;
+        g.setColour (tono);
+
+        for (int x = 0; x < w; ++x)
+        {
+            const int a = (int) ((juce::int64) x * total / w), b = (int) ((juce::int64) (x + 1) * total / w);
+            const float h = juce::jmax (0.5f, alta * p.sonido.getMagnitude (a, juce::jmax (1, b - a)) / p.pico);
+            g.fillRect ((float) (x0 + x), centro - h, 1.0f, 2.0f * h);
+        }
+    }
+
+    void pintarTodas (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& que) const
+    {
+        const bool puede = ocho.captura.sePuedeArrastrar (punto);
+        g.setColour (puede ? color::acento : color::hueco);
+        g.fillRoundedRectangle (r.toFloat(), 6.0f);
+        g.setColour (puede ? color::fondo : color::tenue);
+        g.setFont (letra (14.0f, true));
+        g.drawText (que, r, juce::Justification::centred);
+    }
+
+    OchoProcessor& ocho;
+    std::array<juce::TextButton, 2> puntos;
+    juce::TextButton capturar, carpeta, cerrar;
+    juce::String aviso;
+    int punto = 0;
+    bool arrastrando = false;
+};
+
+//==============================================================================
 constexpr const char* seCorto = "La abriste con el ritmo sonando y pudo quedar cortada. Ábrela otra vez.";
 
 // De qué librerías salen los sonidos y, una vez por rola, los pasos para que Omnisphere abra
@@ -1014,7 +1250,7 @@ class Interfaz final : public juce::Component,
 
 public:
     explicit Interfaz (OchoProcessor& o)
-        : ocho (o), cuadricula (o), panel (o), panelDeLibrerias (o),
+        : ocho (o), cuadricula (o), panel (o), panelDeLibrerias (o), panelDeAudio (o),
           enlacePatron (*o.parametros.getParameter ("patron"), [this] (float) { dejarDeSeguir(); }),
           enlaceModo (*o.parametros.getParameter ("modo"), [this] (float) { dejarDeSeguir(); })
     {
@@ -1134,6 +1370,24 @@ public:
         };
         addAndMakeVisible (pads);
 
+        audio.setButtonText ("Audio");
+        audio.setComponentID ("audio");
+        audio.setTooltip (txt ("Convierte el patrón en audio para arrastrarlo al playlist"));
+        audio.onClick = [this]
+        {
+            if (panelDeAudio.isVisible())
+            {
+                panelDeAudio.setVisible (false);
+                return;
+            }
+
+            panel.setVisible (false);
+            guardarPatron.setVisible (false);
+            panelDeLibrerias.setVisible (false);
+            panelDeAudio.abrir();
+        };
+        addAndMakeVisible (audio);
+
         perilla (complicado, "complicado", enlaceComplicado, Colour { 0xff7c5cff });     // del color de Nuevo ritmo
         complicado.setComponentID ("complicado");
         complicado.setDoubleClickReturnValue (true, 50.0);
@@ -1224,7 +1478,7 @@ public:
             addAndMakeVisible (fila.mixer);
         }
 
-        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); };
+        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); panelDeAudio.setVisible (false); };
         cuadricula.alClicDerecho = [this] (int pista, int paso, juce::Rectangle<int> celda)
         {
             celda += cuadricula.getPosition();
@@ -1237,6 +1491,7 @@ public:
         addChildComponent (panel);
         addChildComponent (guardarPatron);
         addChildComponent (panelDeLibrerias);
+        addChildComponent (panelDeAudio);
         panelDeLibrerias.alPedirSonidos = [this] { pedirNuevosSonidos(); };
         panelDeLibrerias.alEscoger = [this]
         {
@@ -1363,6 +1618,8 @@ public:
         otrosSonidos.setBounds (276, pieY + 10, 132, 30);
         grabar.setBounds (432, pieY + 10, 92, 30);
         pads.setBounds (532, pieY + 10, 76, 30);
+        audio.setBounds (632, pieY + 10, 92, 30);
+        panelDeAudio.setTopLeftPosition ((ancho - panelDeAudio.getWidth()) / 2, 86);
         biblioteca.setBounds (918, pieY + 10, 118, 30);
         guardarPatron.setTopLeftPosition (918 + 118 - guardarPatron.getWidth(), pieY + 4 - guardarPatron.getHeight());
         deshacer.setBounds (1048, pieY + 10, 118, 30);
@@ -1457,6 +1714,10 @@ private:
             abrirPasos (txt (seCorto));
 
         fill.setToggleState (ocho.pedirFill || ocho.fillPendiente, juce::dontSendNotification);
+
+        // Los canales del Mixer aparecen y cambian de nombre sin avisar.
+        if (cuadros % 15 == 0 && panelDeAudio.isVisible() && ! panelDeAudio.isMouseButtonDown())
+            panelDeAudio.actualizar();
 
         if (mensaje.isNotEmpty() && esperaPad < 0 && juce::Time::getMillisecondCounter() - horaDelMensaje > 12000)
         {
@@ -1650,6 +1911,7 @@ private:
                 fila.nombre.setText (ocho.nombreDePista (i), juce::dontSendNotification);
         }
 
+        panelDeAudio.actualizar();
         repaint();
     }
 
@@ -1842,6 +2104,7 @@ private:
     {
         panel.setVisible (false);
         guardarPatron.setVisible (false);
+        panelDeAudio.setVisible (false);
         panelDeLibrerias.abrir (motivo);
     }
 
@@ -1849,6 +2112,7 @@ private:
     {
         panel.setVisible (false);
         guardarPatron.setVisible (false);
+        panelDeAudio.setVisible (false);
         panelDeLibrerias.abrirPasos (motivo);
     }
 
@@ -1991,7 +2255,7 @@ private:
     std::array<BotonConMenu, OchoProcessor::numPatrones> patrones;
     std::array<juce::TextButton, 3> compases;
     std::array<juce::TextButton, 2> paginas, modo;
-    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos, grabar, pads;
+    juce::TextButton genero, nuevo, fill, borrar, deshacer, biblioteca, librerias, otrosSonidos, grabar, pads, audio;
     juce::Slider humano, complicado;
     std::unique_ptr<Estado::SliderAttachment> enlaceHumano, enlaceComplicado;
     std::array<Fila, numPistas> filas;
@@ -1999,6 +2263,7 @@ private:
     PanelDePaso panel;
     PanelDeGuardar guardarPatron;
     PanelDeLibrerias panelDeLibrerias;
+    PanelDeAudio panelDeAudio;
     juce::ParameterAttachment enlacePatron, enlaceModo;
     juce::TooltipWindow ayudas { this, 700 };
     juce::String mensaje;

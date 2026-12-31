@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "Captura.h"
 #include "Motor.h"
 #include "Sonidos.h"
 
@@ -152,6 +153,10 @@ public:
     void grabar (bool prendido);
     void escribirLoGrabado();                   // se llama sola mientras graba
 
+    // Audio: una vuelta del patrón, por canal del Mixer, para arrastrarla al playlist.
+    juce::String capturar();                    // vacío = va en camino
+    void atenderCaptura();                      // se llama sola
+
     void copiarPatron();
     void pegarPatron();
     void limpiarPatron();
@@ -163,6 +168,7 @@ public:
     juce::AudioProcessorValueTreeState parametros;
     std::array<motor::Patron, numPatrones> patrones;
     juce::File carpetaDePatrones, carpetaDeOmnisphere;
+    Captura captura;
 
     std::atomic<int> pasoActual { -1 };         // -1 = detenido
     std::atomic<int> patronSonando { -1 };

@@ -9,26 +9,37 @@ if (-not $yo.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 
 try {
-    $nombre = 'Ultimate Omni Drum Design.vst3'
-    $origen = Join-Path $PSScriptRoot "build\Ocho_artefacts\Release\VST3\$nombre"
     $carpeta = Join-Path $env:CommonProgramFiles 'VST3'
-    $destino = Join-Path $carpeta $nombre
+    $plugins = @{
+        'Ultimate Omni Drum Design.vst3' = 'Ocho_artefacts'
+        'Omni Drum Audio.vst3'           = 'OmniAudio_artefacts'
+    }
 
-    if (-not (Test-Path $origen)) { throw 'Falta compilar el plugin.' }
     if (Get-Process -Name 'FL64', 'FL' -ErrorAction SilentlyContinue) { throw 'Cierra FL Studio y vuelve a intentar.' }
 
+    foreach ($nombre in $plugins.Keys) {
+        if (-not (Test-Path (Join-Path $PSScriptRoot "build\$($plugins[$nombre])\Release\VST3\$nombre"))) { throw "Falta compilar $nombre." }
+    }
+
     New-Item -ItemType Directory $carpeta -Force | Out-Null
-    if (Test-Path $destino) { Remove-Item $destino -Recurse -Force }
-    Copy-Item $origen $destino -Recurse
 
-    $dll = "Contents\x86_64-win\$nombre"
-    if ((Get-FileHash (Join-Path $origen $dll)).Hash -ne (Get-FileHash (Join-Path $destino $dll)).Hash) { throw 'La copia no quedó igual.' }
+    foreach ($nombre in $plugins.Keys) {
+        $origen = Join-Path $PSScriptRoot "build\$($plugins[$nombre])\Release\VST3\$nombre"
+        $destino = Join-Path $carpeta $nombre
+        if (Test-Path $destino) { Remove-Item $destino -Recurse -Force }
+        Copy-Item $origen $destino -Recurse
 
-    # El nombre provisional: es el mismo plugin y no deben quedar los dos.
-    $viejo = Join-Path $carpeta 'Ocho.vst3'
-    if (Test-Path $viejo) { Remove-Item $viejo -Recurse -Force }
+        $dll = "Contents\x86_64-win\$nombre"
+        if ((Get-FileHash (Join-Path $origen $dll)).Hash -ne (Get-FileHash (Join-Path $destino $dll)).Hash) { throw "La copia de $nombre no quedó igual." }
+    }
 
-    Write-Host "Listo: $destino" -ForegroundColor Green
+    # El nombre provisional y los dos con los que se probó el audio: ya no se usan.
+    foreach ($viejo in 'Ocho.vst3', 'Prueba de audio Omni.vst3', 'Prueba de puente Omni.vst3') {
+        $ruta = Join-Path $carpeta $viejo
+        if (Test-Path $ruta) { Remove-Item $ruta -Recurse -Force }
+    }
+
+    Write-Host "Listo: $($plugins.Keys -join ', ')" -ForegroundColor Green
     Start-Sleep -Seconds 3
     exit 0
 }

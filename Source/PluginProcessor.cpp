@@ -138,6 +138,7 @@ OchoProcessor::OchoProcessor()
     entrada.ensureSize (4096);
     carpetaDePatrones = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                             .getChildFile ("Ultimate Omni Drum Design").getChildFile ("Patrones");
+    captura.carpeta = carpetaDePatrones.getSiblingFile ("Audio");
     carpetaDeOmnisphere = sonidos::carpetaDeFabrica();
     startTimerHz (vecesPorSegundo);
 }
@@ -172,6 +173,7 @@ void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 // Apaga lo que estaba prendido y ya no manda nada. Las órdenes se quedan esperando.
 void OchoProcessor::callarBloque (juce::MidiBuffer& midi, int muestras)
 {
+    captura.parar();
     detener (midi);
     callarPruebas (midi);
 
@@ -213,6 +215,7 @@ void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
 
     if (! lugar.hasValue() || ! lugar->getIsPlaying())
     {
+        captura.parar();
         detener (midi);
         tocarEnStop (midi, muestras);
         return;
@@ -244,7 +247,10 @@ void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
     fillAntes = fillAhora;
 
     if (modo == cancion)
+    {
+        captura.parar();
         tocarCancion (midi, negrasPorMuestra, muestras);
+    }
     else
         tocarLibre (midi, *ppq, negrasPorMuestra, muestras);
 }
@@ -325,6 +331,8 @@ void OchoProcessor::tocarLibre (juce::MidiBuffer& midi, double ppq, double negra
 
     avanzar (muestras);
     finPpq = ppq + muestras * negrasPorMuestra;
+    captura.avanzar (posicion, posicion + muestras * negrasPorMuestra, patron,
+                     juce::jlimit (1, motor::maxPasos, patrones[(size_t) patron].numPasos.load (std::memory_order_relaxed)));
 }
 
 void OchoProcessor::tocarCancion (juce::MidiBuffer& midi, double negrasPorMuestra, int muestras)
@@ -708,13 +716,42 @@ void OchoProcessor::grabar (bool prendido)
 
 void OchoProcessor::timerCallback()
 {
-    if (! grabando && getTimerInterval() < 1000 / vecesPorSegundo)
+    const bool deprisa = grabando || captura.enCurso();
+
+    if (! deprisa && getTimerInterval() < 1000 / vecesPorSegundo)
         startTimerHz (vecesPorSegundo);
 
     escribirLoGrabado();
+    atenderCaptura();
 
-    if (++vueltasDelReloj % (grabando ? 15 : 1) == 0)
+    if (++vueltasDelReloj % (deprisa ? 15 : 1) == 0)
         vigilarLista();
+}
+
+juce::String OchoProcessor::capturar()
+{
+    if ((int) valor (pModo) == cancion)
+        return txt ("Pon el plugin en Libre para capturar: en Canción solo suena donde hay notas.");
+
+    captura.pedir();
+
+    if (captura.enCurso())
+        startTimerHz (30);      // funciona aunque la ventana esté cerrada
+
+    ++cambios;
+    return captura.enCurso() ? juce::String() : captura.porQueFallo();
+}
+
+void OchoProcessor::atenderCaptura()
+{
+    if (captura.enCurso() && (int) valor (pModo) == cancion)
+    {
+        captura.cancelar();
+        ++cambios;
+    }
+
+    if (captura.atender (juce::Time::getMillisecondCounter()))
+        ++cambios;
 }
 
 void OchoProcessor::sonarPronto()

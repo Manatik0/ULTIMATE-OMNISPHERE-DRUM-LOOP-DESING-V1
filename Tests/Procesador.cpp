@@ -1,6 +1,7 @@
 // Prueba el plugin por dentro, saca fotos de la ventana y deja un estado
 // guardado para que OchoHost se lo cargue al VST3 compilado.
 #include "../Source/PluginProcessor.h"
+#include "../Source/Puente.h"
 #include "../Source/Dibujos.h"
 
 #include <algorithm>
@@ -2694,7 +2695,308 @@ void probarSecuenciador (const juce::File& carpeta)
 }
 
 
-// Con un segundo argumento, de 1 a 5, corre solo esa parte: asi las cinco se corren a la vez.
+// Un FL de mentiras: la bateria en el rack y varios Omni Drum Audio en el Mixer, cada uno con un
+// sonido distinto que dice en que muestra va.
+struct Mezclador
+{
+    static constexpr int compas = 96000;        // a 120 bpm y 48 kHz
+
+    explicit Mezclador (OchoProcessor& o) : ocho (o)
+    {
+        ocho.setPlayHead (&cabezal);
+        ocho.setRateAndBufferSizeDetails (hz, 2048);
+        cabezal.tocando = false;
+    }
+
+    ~Mezclador()                                { ocho.setPlayHead (nullptr); }
+
+    PuenteProcessor& agregar (const char* canal)
+    {
+        auto* p = puentes.add (new PuenteProcessor());
+        p->setPlayHead (&cabezal);
+        p->setRateAndBufferSizeDetails (hz, 2048);
+        juce::AudioProcessor::TrackProperties suyo;
+        suyo.name = juce::String (canal);
+        p->updateTrackProperties (suyo);
+        p->acomodarse();
+        return *p;
+    }
+
+    // Pasa de 1 a proposito: no se debe recortar.
+    static float sonido (int puente, juce::int64 muestra)
+    {
+        return 0.4f * (float) (puente + 1) * (float) ((muestra * 7919 + puente * 31) % 1000 - 500) / 500.0f;
+    }
+
+    void correr (juce::int64 muestras)
+    {
+        for (const auto fin = reloj + muestras; reloj < fin;)
+        {
+            const auto lugar = reloj % (loop * compas);
+            const int n = (int) juce::jmin (fin - reloj, (juce::int64) (1 + azar.nextInt (2048)), loop * compas - lugar);
+            cabezal.ppq = (double) lugar / porNegra;
+            const bool antes = azar.nextBool();     // FL no promete a quien llama primero
+
+            if (antes)
+                tocarBateria (n);
+
+            for (int i = 0; i < puentes.size(); ++i)
+            {
+                if (i == apagado)
+                    continue;
+
+                juce::AudioBuffer<float> b (2, n), original (2, n);
+                juce::MidiBuffer midi;
+
+                for (int s = 0; s < n; ++s)
+                {
+                    b.setSample (0, s, sonido (i, reloj + s));
+                    b.setSample (1, s, -sonido (i, reloj + s));
+                }
+
+                original.makeCopyOf (b);
+                puentes[i]->processBlock (b, midi);
+
+                for (int c = 0; c < 2; ++c)
+                    iguales = iguales && std::memcmp (b.getReadPointer (c), original.getReadPointer (c), (size_t) n * sizeof (float)) == 0;
+            }
+
+            if (! antes)
+                tocarBateria (n);
+
+            ocho.atenderCaptura();
+            reloj += n;
+        }
+    }
+
+    void tocarBateria (int n)
+    {
+        juce::AudioBuffer<float> b (2, n);
+        juce::MidiBuffer midi;
+        ocho.processBlock (b, midi);
+    }
+
+    void darPlay()          { reloj = 0; cabezal.tocando = true; }
+    void darStop()          { cabezal.tocando = false; correr (3000); }
+
+    // Cuantas muestras de lo capturado no son las que sonaron desde "inicio".
+    int malas (int puente, int canal, int punto, juce::int64 inicio) const
+    {
+        const auto& p = ocho.captura.pista (canal, punto);
+        int cuantas = p.hay() ? 0 : -1;
+
+        for (int s = 0; s < p.sonido.getNumSamples(); ++s)
+            cuantas += juce::exactlyEqual (p.sonido.getSample (0, s), sonido (puente, inicio + s))
+                    && juce::exactlyEqual (p.sonido.getSample (1, s), -sonido (puente, inicio + s)) ? 0 : 1;
+
+        return cuantas;
+    }
+
+    OchoProcessor& ocho;
+    Cabezal cabezal;
+    juce::OwnedArray<PuenteProcessor> puentes;
+    juce::Random azar { 11 };
+    juce::int64 reloj = 0;
+    int loop = 1;                   // compases del patron de FL
+    int apagado = -1;
+    bool iguales = true;
+};
+
+void fotoDeAudio (OchoProcessor& ocho, const juce::File& archivo)
+{
+    ocho.dejarDeEstrenar();
+    const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+
+    for (auto* hijo : ventana->getChildComponent (0)->getChildren())
+        if (auto* boton = dynamic_cast<juce::Button*> (hijo); boton != nullptr && hijo->getComponentID() == "audio")
+            boton->onClick();
+
+    guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo);
+}
+
+void probarAudio (const juce::File& carpeta)
+{
+    constexpr auto compas = (juce::int64) Mezclador::compas;
+    const auto destino = carpeta.getChildFile ("audio");
+    destino.deleteRecursively();
+
+    {
+        OchoProcessor ocho;
+        ocho.captura.carpeta = destino;
+        Mezclador fl (ocho);
+        fotoDeAudio (ocho, carpeta.getChildFile ("audio-sin-puentes.png"));
+        revisar (ocho.capturar().isNotEmpty() && ! ocho.captura.enCurso(), "captura sin nadie en el Mixer");
+
+        // El segundo del mismo canal es el de despues de los efectos.
+        auto& kick = fl.agregar ("Kick");
+        auto& snare = fl.agregar ("Snare");
+        auto& conReverb = fl.agregar ("Kick");
+        revisar (kick.cualPunto() == 0 && snare.cualPunto() == 0 && conReverb.cualPunto() == 1, "no sabe cual va antes y cual despues");
+        revisar (ocho.captura.hayPuente (0, 0) && ocho.captura.hayPuente (1, 0) && ocho.captura.hayPuente (0, 1)
+                 && ! ocho.captura.hayPuente (2, 0) && ! ocho.captura.hayPuente (1, 1), "se acomodaron mal");
+        revisar (ocho.captura.nombreDelCanal (0) == "Kick" && ocho.captura.nombreDelCanal (1) == "Snare", "no sabe los nombres");
+
+        // De 1, 2 y 4 compases, con el patron de FL de 1 y de 4: siempre desde el paso 1 y completo.
+        for (const int pasos : { 16, 32, 64 })
+            for (const int loop : { 1, 4 })
+            {
+                const auto que = juce::String (pasos) + " pasos, FL de " + juce::String (loop) + ": ";
+                const juce::int64 vuelta = pasos / 16 * compas;
+                ocho.patrones[0].numPasos = pasos;
+                fl.loop = loop;
+                revisar (ocho.capturar().isEmpty() && ocho.captura.comoVa() == Captura::esperando, que + "no espera el Play");
+                fl.correr (5000);
+                revisar (ocho.captura.comoVa() == Captura::esperando, que + "captura sin Play");
+                fl.darPlay();
+                fl.correr (2 * vuelta - 3000);
+                revisar (ocho.captura.comoVa() == Captura::capturando, que + "no esta capturando");
+                fl.correr (6000);
+                revisar (ocho.captura.comoVa() == Captura::lista, que + "no acabo");
+                revisar (ocho.captura.pista (0, 0).sonido.getNumSamples() == vuelta, que + "no dura lo del patron");
+                revisar (fl.malas (0, 0, 0, vuelta) == 0 && fl.malas (1, 1, 0, vuelta) == 0 && fl.malas (2, 0, 1, vuelta) == 0,
+                         que + "no es lo que sono");
+
+                // Ya sonando: espera a que el patron vuelva a empezar.
+                ocho.capturar();
+                fl.correr (4 * vuelta);
+                revisar (ocho.captura.comoVa() == Captura::lista, que + "no acabo la segunda");
+                bool enSuLugar = false;
+                for (juce::int64 v = 2; v < 6; ++v)
+                    enSuLugar = enSuLugar || fl.malas (0, 0, 0, v * vuelta) == 0;
+                revisar (enSuLugar, que + "sonando, no empieza en el paso 1");
+                fl.darStop();
+            }
+
+        // Stop a la mitad: con el siguiente Play empieza otra vez.
+        ocho.patrones[0].numPasos = 32;
+        fl.loop = 1;
+        ocho.capturar();
+        fl.darPlay();
+        fl.correr (3 * compas);
+        fl.darStop();
+        revisar (ocho.captura.comoVa() == Captura::esperando, "Stop a la mitad no la regresa a esperar");
+        fl.darPlay();
+        fl.correr (4 * compas + 3000);
+        revisar (ocho.captura.comoVa() == Captura::lista && fl.malas (1, 1, 0, 2 * compas) == 0, "despues de Stop sale mal");
+
+        // Cambiar de patron a la mitad: captura completo el nuevo.
+        ocho.patrones[1].numPasos = 16;
+        fl.darStop();
+        ocho.capturar();
+        fl.darPlay();
+        fl.correr (3 * compas);
+        poner (ocho, "patron", 1.0f);
+        fl.correr (3 * compas);
+        revisar (ocho.captura.comoVa() == Captura::lista && ocho.captura.pista (0, 0).sonido.getNumSamples() == compas,
+                 "cambiar de patron a la mitad");
+        poner (ocho, "patron", 0.0f);
+
+        // Un clic en otra parte de la rola la echa a perder: lo dice.
+        fl.darStop();
+        ocho.capturar();
+        fl.darPlay();
+        fl.correr (3 * compas);
+        fl.reloj += 20000;
+        fl.correr (3 * compas);
+        revisar (ocho.captura.comoVa() == Captura::fallo && ocho.captura.porQueFallo().isNotEmpty(), "brincar no avisa");
+        revisar (fl.malas (0, 0, 0, 0) != -1, "una falla borra lo que ya tenia");
+
+        // Uno apagado no detiene a los demas, y en Cancion no captura.
+        fl.darStop();
+        fl.apagado = 1;
+        ocho.capturar();
+        fl.darPlay();
+        fl.correr (4 * compas + 3000);
+        revisar (ocho.captura.enCurso(), "no espero al apagado");
+        ocho.captura.atender (juce::Time::getMillisecondCounter() + 60000);
+        revisar (ocho.captura.comoVa() == Captura::lista && ocho.captura.pista (0, 0).hay() && ! ocho.captura.pista (1, 0).hay(), "el apagado la detiene");
+        fl.apagado = -1;
+        fl.darStop();
+        poner (ocho, "modo", 1.0f);
+        revisar (ocho.capturar().isNotEmpty() && ! ocho.captura.enCurso(), "captura en Cancion");
+        poner (ocho, "modo", 0.0f);
+
+        ocho.capturar();
+        {
+            OchoProcessor otra;
+            revisar (otra.capturar().isNotEmpty(), "dos capturan a la vez");
+            ocho.captura.cancelar();
+            revisar (otra.capturar().isEmpty(), "cancelar no le da el turno a otra");
+        }
+        revisar (ocho.capturar().isEmpty(), "al quitar un plugin se queda con el turno");
+        fl.darPlay();
+        fl.correr (4 * compas + 3000);
+        fl.darStop();
+        revisar (fl.iguales, "el del Mixer cambia el sonido");
+
+        // Los archivos: se escriben al arrastrar, con lo que pasa de 1 completo.
+        revisar (! destino.exists(), "escribe antes de arrastrar");
+        const auto todas = ocho.captura.archivosDeTodas (0);
+        revisar (todas.size() == 2 && juce::File (todas[0]).getFileName() == "Kick limpio.wav" && juce::File (todas[1]).getFileName() == "Snare limpio.wav",
+                 "archivos de todas: " + todas.joinIntoString (", "));
+        revisar (ocho.captura.archivosDeTodas (0) == todas, "los escribe dos veces");
+        const auto leer = [] (const juce::String& ruta)
+        {
+            juce::WavAudioFormat wav;
+            juce::AudioBuffer<float> b;
+            if (const std::unique_ptr<juce::AudioFormatReader> l (wav.createReaderFor (juce::File (ruta).createInputStream().release(), true)); l != nullptr)
+            {
+                revisar (l->usesFloatingPointData && juce::exactlyEqual (l->sampleRate, hz), "formato del archivo");
+                b.setSize (2, (int) l->lengthInSamples);
+                l->read (&b, 0, b.getNumSamples(), 0, true, true);
+            }
+            return b;
+        };
+        const auto snareLeido = leer (todas[1]), junto = leer (ocho.captura.archivoDeTodoJunto (0)[0]);
+        int distintas = 0, malSumadas = 0;
+        for (int s = 0; s < 2 * compas; ++s)
+        {
+            distintas += juce::exactlyEqual (snareLeido.getSample (0, s), Mezclador::sonido (1, 2 * compas + s)) ? 0 : 1;
+            malSumadas += std::abs (junto.getSample (0, s) - Mezclador::sonido (0, 2 * compas + s) - Mezclador::sonido (1, 2 * compas + s)) < 1.0e-6f ? 0 : 1;
+        }
+        revisar (distintas == 0 && malSumadas == 0, "los archivos no traen lo que sono");
+        revisar (junto.getMagnitude (0, junto.getNumSamples()) > 1.1f, "recorta lo que pasa de 1");
+        fotoDeAudio (ocho, carpeta.getChildFile ("audio.png"));
+
+        // Guarda su lugar, y una copia del canal toma otro.
+        juce::MemoryBlock estado;
+        snare.getStateInformation (estado);
+        auto* copia = fl.puentes.add (new PuenteProcessor());
+        copia->setStateInformation (estado.getData(), (int) estado.getSize());
+        copia->acomodarse();
+        revisar (! copia->conectado(), "dos en el mismo lugar");
+        for (int i = 0; i < 30; ++i)
+            copia->acomodarse();
+        revisar (copia->conectado() && ocho.captura.hayPuente (2, 0), "la copia no encuentra lugar");
+    }
+
+    // Al abrir un proyecto cada uno regresa al suyo, sin importar el orden.
+    {
+        juce::MemoryBlock estados[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            juce::XmlElement xml ("OmniDrumAudio");
+            xml.setAttribute ("numero", i == 0 ? 7 : 0);
+            xml.setAttribute ("punto", i);
+            juce::AudioProcessor::copyXmlToBinary (xml, estados[i]);
+        }
+        OchoProcessor ocho;
+        PuenteProcessor a, b;
+        a.setStateInformation (estados[0].getData(), (int) estados[0].getSize());
+        b.setStateInformation (estados[1].getData(), (int) estados[1].getSize());
+        a.acomodarse();
+        b.acomodarse();
+        revisar (ocho.captura.hayPuente (7, 0) && ocho.captura.hayPuente (0, 1) && ! ocho.captura.hayPuente (0, 0), "no regresan a su lugar");
+
+        const std::unique_ptr<juce::AudioProcessorEditor> ventana (a.createEditor());
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("puente.png"));
+    }
+
+    OchoProcessor solo;
+    revisar (! solo.captura.hayPuentes (0) && ! solo.captura.hayPuentes (1), "queda ocupado el lugar de los que se quitaron");
+}
+
+// Con un segundo argumento, de 1 a 6, corre solo esa parte: asi se corren todas a la vez.
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
@@ -2750,7 +3052,13 @@ int main (int argc, char* argv[])
         probarComplicado (carpeta);
     }
 
-    if (parte == 0 || parte >= 4)
+    if (parte == 0 || parte == 6)
+    {
+        std::cout << "Audio al playlist" << std::endl;
+        probarAudio (carpeta);
+    }
+
+    if (parte == 0 || parte == 4 || parte == 5)
         std::cout << "Nuevo ritmo cambia todas las pistas sin candado" << std::endl;
 
     for (const int nivel : { 0, 25, 50, 75, 100 })
