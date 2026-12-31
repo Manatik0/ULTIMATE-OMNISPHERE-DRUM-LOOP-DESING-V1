@@ -7,12 +7,13 @@
 #include "Compartido.h"
 
 #include <array>
+#include <thread>
 #include <vector>
 
 class Captura
 {
 public:
-    enum Estado { nada, esperando, capturando, lista, fallo };
+    enum Estado { nada, esperando, capturando, igualando, lista, fallo };
 
     struct Pista
     {
@@ -40,15 +41,20 @@ public:
     // Con uno solo en el Mixer, en el bus o en el Master: se graba una pista a la vez. Con varios,
     // todas juntas. Si hay uno en el Master, los audios con efectos son los suyos.
     static constexpr int ninguna = compartido::numCanales;
-    struct Turno { int pista; juce::String nombre; };       // pista -1 = todas a la vez
+    struct Turno
+    {
+        int pista;                              // -1 = todas a la vez
+        juce::String nombre;
+        std::vector<double> golpes;             // dónde cae cada uno en la vuelta, de 0 a 1
+    };
     bool deUnaEnUna() const;
     bool hayMaster() const                      { return ocupado (compartido::elMaster); }
     bool seColoOtro() const                     { return otroSuena; }     // ya se le avisó
-    void pedir (std::vector<Turno> cuales = {}, int patron = -1, int numPasos = 0);
+    void pedir (std::vector<Turno> cuales = {}, int patron = -1, int numPasos = 0, int cualVuelta = 0);
     void cancelar();
     bool atender (juce::uint32 ahora);          // revisa cómo va; true = cambió algo
     Estado comoVa() const                       { return estado; }
-    bool enCurso() const                        { return estado == esperando || estado == capturando; }
+    bool enCurso() const                        { return estado == esperando || estado == capturando || estado == igualando; }
     const juce::String& porQueFallo() const     { return motivo; }
 
     bool hayPuente (int canal, int punto) const;
@@ -69,6 +75,10 @@ public:
     // De "posicion" a "fin" en negras desde el inicio del patrón, que da vueltas cada numPasos.
     void avanzar (double posicion, double fin, int patron, int numPasos, double negrasPorSegundo);
     int solo() const                            { return pistaSola.load (std::memory_order_relaxed); }     // -1 = suenan todas
+    // De una en una, el patrón da siempre la misma vuelta: si no, con Humano cada pista saldría con
+    // otros golpes que los de Todo junto. 0 = que cada vuelta sea distinta.
+    int pasosQueRepite() const                  { return porTurnos ? pasosDeTurnos.load (std::memory_order_relaxed) : 0; }
+    int vueltaQueRepite() const                 { return vueltaDeTurnos.load (std::memory_order_relaxed); }
     void parar();                               // Stop
 
 private:
@@ -80,6 +90,7 @@ private:
     void fallar (const char* porQue);
     void recoger (std::uint32_t orden);
     void recogerTurno (Lugares& nuevas, bool cortada);
+    void igualar();
     void otraVez();
     void quedoLista();
 
@@ -91,6 +102,8 @@ private:
     std::vector<Turno> turnos;
     Pistas porTurno;
     std::array<Pista, compartido::numPuntos> mezclaPorTurno;
+    std::thread igualador;                      // mientras trabaja, lo de los turnos es suyo
+    std::atomic<bool> yaIgualo { false };
     size_t turno = 0;
     int intentos = 0, muestrasPorVuelta = 0;
     bool otroSuena = false;
@@ -104,7 +117,7 @@ private:
     std::atomic<bool> activa { false };
     std::atomic<std::uint32_t> participan { 0 };        // un bit por lugar
     std::atomic<bool> porTurnos { false }, cambioElPatron { false };
-    std::atomic<int> pistaSola { -1 }, patronDeTurnos { -1 }, pasosDeTurnos { 0 };
+    std::atomic<int> pistaSola { -1 }, patronDeTurnos { -1 }, pasosDeTurnos { 0 }, vueltaDeTurnos { 0 };
     std::atomic<double> segundosPorTurno { 0.0 };
 
     // Solo del hilo de audio.

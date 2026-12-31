@@ -83,6 +83,9 @@ struct Ajustes
     double humano = 0.0;                // 0 a 100
     std::uint64_t semilla = 1;
     std::int64_t compasDeFill = -1;     // compás desde el arranque, -1 = sin fill
+    // Al capturar pista por pista todas las vueltas deben salir iguales: cada tantos pasos se repite
+    // el azar de esa vuelta. En 0 cada vuelta es distinta.
+    std::int64_t repite = 0, vuelta = 0;
 };
 
 struct Golpe
@@ -150,6 +153,11 @@ inline double azar (std::uint64_t semilla, int pista, std::int64_t s, Uso uso, i
     return (double) (x >> 11) / 9007199254740992.0;
 }
 
+inline double azar (const Ajustes& a, int pista, std::int64_t s, Uso uso, int golpe = 0)
+{
+    return azar (a.semilla, pista, a.repite > 0 ? a.vuelta * a.repite + s % a.repite : s, uso, golpe);
+}
+
 inline bool enFill (const Ajustes& a, std::int64_t s)
 {
     return a.compasDeFill >= 0
@@ -165,7 +173,7 @@ inline Paso leer (const Patron& patron, int pista, std::int64_t s, int numPasos)
 inline bool suena (const Paso& paso, const Ajustes& a, int pista, std::int64_t s)
 {
     return paso.prendido
-        && azar (a.semilla, pista, s, Uso::probabilidad) * 100.0 < (double) paso.probabilidad;
+        && azar (a, pista, s, Uso::probabilidad) * 100.0 < (double) paso.probabilidad;
 }
 
 // Un tresillo ocupa también el paso que sigue. No cruza de compás ni entra al fill.
@@ -188,7 +196,7 @@ inline double dinamica (Dinamica tipo, const Ajustes& a, int pista, std::int64_t
     {
         case Dinamica::plana:   return 1.0;
         case Dinamica::acentos: return s % 4 == 0 ? 1.0 : (s % 2 == 0 ? 0.8 : 0.6);
-        case Dinamica::humana:  return 0.6 + 0.4 * azar (a.semilla, pista, s, Uso::dinamica, golpe);
+        case Dinamica::humana:  return 0.6 + 0.4 * azar (a, pista, s, Uso::dinamica, golpe);
 
         case Dinamica::ola:
         {
@@ -281,7 +289,7 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
             if (total == 1 && s % 2 == 1)
                 corrimiento += swing;
 
-            double mueve = humano * 0.06 * (2.0 * azar (a.semilla, pista, s, Uso::tiempo, g) - 1.0);
+            double mueve = humano * 0.06 * (2.0 * azar (a, pista, s, Uso::tiempo, g) - 1.0);
 
             // El primer paso de cada vuelta no se adelanta: si la sección acaba
             // ahí, se colaría un golpe del patrón que ya no toca.
@@ -295,7 +303,7 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
                 continue;
 
             const double fuerza = fuerzaBase * (redobla ? 1.0 : dinamica (ajustes.dinamica, a, pista, s, g, total))
-                                + humano * 0.15 * (2.0 * azar (a.semilla, pista, s, Uso::fuerza, g) - 1.0);
+                                + humano * 0.15 * (2.0 * azar (a, pista, s, Uso::fuerza, g) - 1.0);
 
             golpe.fuerza = (float) std::clamp (fuerza, 0.08, 1.0);
             golpe.largo = largoDe (ajustes.tipo, total);

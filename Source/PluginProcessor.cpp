@@ -229,7 +229,7 @@ void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
     if (muestras <= 0 || ! ppq.hasValue() || ! bpm.hasValue() || *bpm <= 0.0 || getSampleRate() <= 0.0)
         return;
 
-    leerAjustes();
+    leerAjustes (ajustes);
     const double negrasPorMuestra = *bpm / (60.0 * getSampleRate());
     const int modo = (int) valor (pModo);
 
@@ -255,14 +255,16 @@ void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
         tocarLibre (midi, *ppq, negrasPorMuestra, muestras);
 }
 
-void OchoProcessor::leerAjustes()
+void OchoProcessor::leerAjustes (motor::Ajustes& a) const
 {
-    ajustes.humano = valor (pHumano);
+    a.humano = valor (pHumano);
+    a.repite = captura.pasosQueRepite();
+    a.vuelta = captura.vueltaQueRepite();
     const int sola = captura.solo();
 
     for (size_t i = 0; i < (size_t) numPistas; ++i)
     {
-        auto& pista = ajustes.pistas[i];
+        auto& pista = a.pistas[i];
         pista.swing = valor (pSwing[i]);
         pista.dinamica = (motor::Dinamica) (int) valor (pDinamica[i]);
         pista.mute = valor (pMute[i]) > 0.5f || (sola >= 0 && sola != (int) i);
@@ -732,6 +734,44 @@ void OchoProcessor::timerCallback()
         vigilarLista();
 }
 
+// Las pistas que se van a grabar una por una, con dónde cae cada golpe. Cada captura usa otra vuelta del
+// azar; con probabilidad, una en la que suenen todas.
+std::vector<Captura::Turno> OchoProcessor::turnosPara (int patron, int pasos)
+{
+    const auto& suyo = patrones[(size_t) patron];
+    const double largo = pasos * motor::negrasPorPaso;
+    std::vector<Captura::Turno> turnos;
+    motor::Ajustes a;
+    leerAjustes (a);
+    a.repite = pasos;
+    bool suenanTodas = false;
+
+    for (int intentos = 0; intentos < 100 && ! suenanTodas; ++intentos)
+    {
+        a.vuelta = ++vueltaPorCapturar;
+        turnos.clear();
+        suenanTodas = true;
+
+        for (int i = 0; i < numPistas; ++i)
+        {
+            bool tiene = false;
+            std::vector<double> golpes;
+
+            for (int s = 0; s < pasos; ++s)
+                tiene = tiene || suyo.leer (i, s).prendido;
+
+            motor::golpes (suyo, a, i, 0.0, largo, [&] (const motor::Golpe& g) { golpes.push_back (g.tiempo / largo); });
+
+            if (! golpes.empty())
+                turnos.push_back ({ i, nombreDePista (i), std::move (golpes) });
+            else if (tiene && ! a.pistas[(size_t) i].mute)
+                suenanTodas = false;
+        }
+    }
+
+    return turnos;
+}
+
 juce::String OchoProcessor::capturar()
 {
     if ((int) valor (pModo) == cancion)
@@ -739,34 +779,23 @@ juce::String OchoProcessor::capturar()
 
     if (captura.deUnaEnUna())
     {
+        captura.cancelar();
         const int patron = numPatronElegido();
-        const auto& suyo = patrones[(size_t) patron];
-        const int pasos = juce::jlimit (1, motor::maxPasos, suyo.numPasos.load());
-        std::vector<Captura::Turno> turnos;
-
-        for (int i = 0; i < numPistas; ++i)
-        {
-            bool golpea = false;
-
-            for (int s = 0; s < pasos; ++s)
-                golpea = golpea || suyo.leer (i, s).prendido;
-
-            if (golpea && valor (pMute[(size_t) i]) < 0.5f)
-                turnos.push_back ({ i, nombreDePista (i) });
-        }
+        const int pasos = juce::jlimit (1, motor::maxPasos, patrones[(size_t) patron].numPasos.load());
+        auto turnos = turnosPara (patron, pasos);
 
         if (turnos.empty())
             return txt ("Este patrón no tiene golpes que capturar.");
 
         if (turnos.size() > 1)
-            turnos.push_back ({ -1, "Todo junto" });
+            turnos.push_back ({ -1, "Todo junto", {} });
 
         // Por el Master pasa toda la rola: antes, una vuelta callada para ver que no suene nada más.
         // A la segunda le cree.
         if (captura.hayMaster() && ! captura.seColoOtro())
-            turnos.insert (turnos.begin(), { Captura::ninguna, "el silencio" });
+            turnos.insert (turnos.begin(), { Captura::ninguna, "el silencio", {} });
 
-        captura.pedir (std::move (turnos), patron, pasos);
+        captura.pedir (std::move (turnos), patron, pasos, vueltaPorCapturar);
     }
     else
         captura.pedir();

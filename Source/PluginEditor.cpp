@@ -633,6 +633,7 @@ private:
             case Captura::esperando:  return txt (ocho.pasoActual < 0 ? "Dale Play en FL. Captura sola en la segunda vuelta del patrón."
                                                                       : "Espera: captura cuando el patrón vuelva a empezar.");
             case Captura::capturando: return "Capturando. No le des Stop.";
+            case Captura::igualando:  return txt ("Ya se grabó. Un momento: está igualando las pistas con Todo junto.");
             case Captura::lista:
                 if (captura.sePuedeArrastrar (punto) && (int) ocho.parametros.getRawParameterValue ("modo")->load() == OchoProcessor::cancion)
                     return txt ("El plugin está callado para que oigas solo tus audios. Pica Libre para seguir tu ritmo.");

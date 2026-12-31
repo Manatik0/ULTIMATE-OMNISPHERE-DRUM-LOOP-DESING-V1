@@ -227,8 +227,9 @@ private:
     juce::String regresarSonidos (const Foto& anterior);
     int cuantasCerradas() const;
     void ponerParametro (const juce::String& idParametro, float valorReal);
+    std::vector<Captura::Turno> turnosPara (int patron, int pasos);
 
-    void leerAjustes();
+    void leerAjustes (motor::Ajustes& a) const;
     void tocar (juce::MidiBuffer& midi, int patron, double inicio, double posicion, double fin,
                 double negrasPorMuestra, int primeraMuestra, int muestras);
     void tocarLibre (juce::MidiBuffer& midi, double ppq, double negrasPorMuestra, int muestras);
@@ -279,6 +280,7 @@ private:
     juce::var generos;
     Foto copia;
     std::vector<Foto> historial;                // para Deshacer, el más nuevo al final
+    int vueltaPorCapturar = 0;
     std::array<Vuelta, motor::numPistas> vueltas;   // la última que se guardó en el historial
     std::array<Grabado, motor::numPistas> ultimos;  // el último golpe grabado en cada pista
     std::atomic<int> generoElegido { -1 };

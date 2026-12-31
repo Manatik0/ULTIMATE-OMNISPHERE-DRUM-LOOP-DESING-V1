@@ -1,4 +1,5 @@
 #include "Captura.h"
+#include "Reparto.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +53,7 @@ bool Captura::deUnaEnUna() const
     return canales == 1;
 }
 
-void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos)
+void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos, int cualVuelta)
 {
     cancelar();
 
@@ -105,6 +106,7 @@ void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos)
     mezclaPorTurno = {};
     patronDeTurnos = patron;
     pasosDeTurnos = numPasos;
+    vueltaDeTurnos = cualVuelta;
     cambioElPatron = false;
     segundosPorTurno = 0.0;
     pistaSola = turnos.empty() ? -1 : turnos.front().pista;
@@ -125,6 +127,9 @@ void Captura::cancelar()
 
     porTurnos = false;
     pistaSola = -1;
+
+    if (igualador.joinable())
+        igualador.join();           // si es largo, un segundo o dos
 
     if (enCurso())
         estado = nada;
@@ -219,6 +224,20 @@ bool Captura::atender (juce::uint32 ahora)
 {
     if (! enCurso())
         return false;
+
+    if (estado == igualando)
+    {
+        if (! yaIgualo)
+            return false;
+
+        igualador.join();
+        pistas = std::move (porTurno);
+        mezcla = std::move (mezclaPorTurno);
+        porTurno = {};
+        mezclaPorTurno = {};
+        quedoLista();
+        return true;
+    }
 
     if (cambioElPatron)
     {
@@ -420,11 +439,43 @@ void Captura::recogerTurno (Lugares& nuevas, bool cortada)
         return;
     }
 
-    pistas = std::move (porTurno);
-    mezcla = std::move (mezclaPorTurno);
-    porTurno = {};
-    mezclaPorTurno = {};
-    quedoLista();
+    cancelar();                     // vuelven a sonar todas
+    estado = igualando;
+    yaIgualo = false;
+    igualador = std::thread ([this]
+    {
+        igualar();
+        yaIgualo = true;
+    });
+}
+
+// Para que las que se grabaron una por una sumen lo mismo que todas juntas. En su propio hilo: con
+// patrones largos tarda, y FL se trabaría.
+void Captura::igualar()
+{
+    for (int punto = 0; punto < compartido::numPuntos; ++punto)
+    {
+        const auto& juntas = mezclaPorTurno[(size_t) punto];
+
+        if (! juntas.hay())
+            continue;
+
+        std::vector<Pista*> suyas;
+        std::vector<reparto::Suelta> sueltas;
+
+        for (const auto& t : turnos)
+            if (t.pista >= 0 && t.pista != ninguna)
+                if (auto& p = porTurno[(size_t) (punto * numCanales + t.pista)]; p.suena())
+                {
+                    suyas.push_back (&p);
+                    sueltas.push_back ({ &p.sonido, t.golpes });
+                }
+
+        reparto::repartir (juntas.sonido, sueltas, hz);
+
+        for (auto* p : suyas)
+            p->pico = p->sonido.getMagnitude (0, p->sonido.getNumSamples());
+    }
 }
 
 void Captura::quedoLista()

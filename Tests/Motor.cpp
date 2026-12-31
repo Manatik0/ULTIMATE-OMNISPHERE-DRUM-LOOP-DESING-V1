@@ -386,6 +386,56 @@ void probarPads()
     revisar (salen.size() == 2 && ! salen[1].prende && cerca (salen[1].tiempo, 1.125), "no se apagó sola");
 }
 
+// Para capturar pista por pista: todas las vueltas salen como la que se pidió, y otra que se pida es distinta.
+void probarQueRepite()
+{
+    std::puts ("La misma vuelta una y otra vez");
+
+    for (unsigned caso = 0; caso < 12; ++caso)
+    {
+        auto p = std::make_unique<Patron>();
+        Ajustes a;
+        revolver (*p, a, caso + 1);
+        a.humano = 100.0;
+        a.compasDeFill = -1;
+        const double largo = p->numPasos * negrasPorPaso;
+
+        const auto vuelta = [&] (int cual)
+        {
+            std::vector<Golpe> v;
+
+            for (int pista = 0; pista < numPistas; ++pista)
+                for (auto g : juntar (*p, a, pista, cual * largo, (cual + 1) * largo))
+                {
+                    g.tiempo -= cual * largo;
+                    v.push_back (g);
+                }
+
+            return v;
+        };
+        const auto iguales = [] (const std::vector<Golpe>& x, const std::vector<Golpe>& y)
+        {
+            bool si = x.size() == y.size();
+
+            for (size_t i = 0; si && i < x.size(); ++i)
+                si = cerca (x[i].tiempo, y[i].tiempo) && x[i].fuerza == y[i].fuerza;
+
+            return si;
+        };
+
+        const auto tercera = vuelta (3);
+        revisar (! iguales (vuelta (0), tercera), "sin pedirlo, las vueltas salen iguales");
+        a.repite = p->numPasos;
+        a.vuelta = 3;
+
+        for (const int cual : { 0, 1, 7 })
+            revisar (iguales (vuelta (cual), tercera), "caso " + std::to_string (caso) + ": la vuelta " + std::to_string (cual) + " no es la que se pidió");
+
+        a.vuelta = 4;
+        revisar (! iguales (vuelta (0), tercera), "otra vuelta sale igual");
+    }
+}
+
 void probarPatron()
 {
     std::puts ("Pasos empacados y vueltas del patrón");
@@ -420,6 +470,7 @@ int main()
     probarFill();
     probarLargos();
     probarPads();
+    probarQueRepite();
     probarBloques();
     std::printf ("%s: %d revisiones, %d fallas\n", fallas == 0 ? "TODO BIEN" : "HAY FALLAS", revisiones, fallas);
     return fallas == 0 ? 0 : 1;

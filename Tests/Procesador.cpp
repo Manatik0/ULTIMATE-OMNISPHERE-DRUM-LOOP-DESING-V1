@@ -2700,6 +2700,18 @@ void probarSecuenciador (const juce::File& carpeta)
 }
 
 
+// En FL pasan unas decimas de segundo mientras iguala las pistas. Aqui el reloj se espera.
+void atender (OchoProcessor& ocho)
+{
+    ocho.atenderCaptura();
+
+    while (ocho.captura.comoVa() == Captura::igualando)
+    {
+        juce::Thread::sleep (1);
+        ocho.atenderCaptura();
+    }
+}
+
 // Un FL de mentiras: la bateria en el rack y varios Omni Drum Audio en el Mixer, cada uno con un
 // sonido distinto que dice en que muestra va.
 struct Mezclador
@@ -2773,7 +2785,7 @@ struct Mezclador
             if (! antes)
                 tocarBateria (n);
 
-            ocho.atenderCaptura();
+            atender (ocho);
             reloj += n;
         }
     }
@@ -3436,7 +3448,7 @@ void probarBus (const juce::File& carpeta, int atraso)
                 delMaster->processBlock (b, nada);
             }
 
-            ocho.atenderCaptura();
+            atender (ocho);
             reloj += n;
         }
     };
@@ -3703,7 +3715,199 @@ void probarBus (const juce::File& carpeta, int atraso)
     puente.setPlayHead (nullptr);
 }
 
-// Con un segundo argumento, de 1 a 6, corre solo esa parte: asi se corren todas a la vez. La 7 es el
+// Lo que le pasa en FL: cada golpe llega de 0 a 8 ms tarde, distinto en cada vuelta, y el bus trae un
+// compresor que a una pista sola la trata distinto que a todas. Aun asi, las sueltas suman Todo junto y cada
+// una queda como suena adentro de el. Con todo al azar: Humano al tope y golpes que a veces no suenan.
+void probarQueSumen (const juce::File& carpeta)
+{
+    static constexpr int numPistas = motor::numPistas, vuelta = 2 * Mezclador::compas, largo = 30000;
+    const auto destino = carpeta.getChildFile ("audio-suman");
+    destino.deleteRecursively();
+
+    OchoProcessor ocho;
+    ocho.captura.carpeta = destino;
+    Cabezal cabezal;
+    ocho.setPlayHead (&cabezal);
+    ocho.setRateAndBufferSizeDetails (hz, 2048);
+    PuenteProcessor enMaster;
+    enMaster.setPlayHead (&cabezal);
+    enMaster.setRateAndBufferSizeDetails (hz, 2048);
+    juce::AudioProcessor::TrackProperties suyo;
+    suyo.name = juce::String ("Master");
+    enMaster.updateTrackProperties (suyo);
+    enMaster.acomodarse();
+    poner (ocho, "humano", 100.0f);
+
+    const char* pasos[] = { "x.....x.x.......x.....x.x.......", "....x.......x.......x.......x...", "....x...............x...........", "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+                            "..............x...............x.", "...........................x.x.x", "x...............................", "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x." };
+    ocho.patrones[0].numPasos = 32;
+    for (int i = 0; i < numPistas; ++i)
+        for (int s = 0; s < 32; ++s)
+            ocho.patrones[0].escribir (i, s, { pasos[i][s] == 'x', 100, i == 6 ? 20 : i == 3 ? 60 : 100, motor::Redoble::ninguno });
+    poner (ocho, OchoProcessor::id ("mute", 7).toRawUTF8(), 1.0f);
+
+    // Un tono que se apaga, con algo de ruido. El kick y el tom casi en la misma nota.
+    constexpr float tonos[] = { 55.0f, 190.0f, 1200.0f, 8000.0f, 6500.0f, 70.0f, 4000.0f, 2800.0f }, apagan[] = { 0.15f, 0.08f, 0.05f, 0.02f, 0.1f, 0.12f, 0.2f, 0.1f };
+    std::array<std::vector<float>, (size_t) numPistas> formas;
+    juce::Random azar { 21 };
+    for (size_t i = 0; i < formas.size(); ++i)
+        for (int s = 0; s < largo; ++s)
+        {
+            const float t = (float) s / (float) hz;
+            formas[i].push_back (0.4f * std::exp (-t / apagan[i]) * (1.0f - (float) s / (float) largo)
+                                 * (std::sin (juce::MathConstants<float>::twoPi * tonos[i] * t) + (i == 0 || i == 5 ? 0.1f : 0.8f) * (2.0f * azar.nextFloat() - 1.0f)));
+        }
+
+    // Lo que puso cada una en las dos ultimas vueltas con todas juntas, ya con el compresor.
+    std::array<std::array<juce::AudioBuffer<float>, (size_t) numPistas>, 2> verdad;
+    for (auto& v : verdad)
+        for (auto& pista : v)
+            pista.setSize (2, vuelta);
+
+    struct Voz { int edad = largo, falta = -1; float fuerza = 0.0f, sigue = 0.0f; };
+    std::array<Voz, (size_t) numPistas> voces;
+    juce::int64 reloj = 0;
+    float nivel = 0.0f;
+
+    const auto correr = [&] (juce::int64 muestras, const std::function<bool()>& hasta, bool esperar)
+    {
+        for (const auto fin = reloj + muestras; reloj < fin && ! hasta();)
+        {
+            const int n = (int) juce::jmin ((juce::int64) (1 + azar.nextInt (2048)), vuelta - reloj % vuelta);
+            cabezal.ppq = (double) (reloj % vuelta) / porNegra;
+            const bool todas = ocho.captura.solo() == -1;
+            juce::AudioBuffer<float> b (2, n);
+            juce::MidiBuffer midi, nada;
+            ocho.processBlock (b, midi);
+            b.clear();
+            auto sig = midi.begin();
+
+            for (int s = 0; s < n; ++s)
+            {
+                for (; sig != midi.end() && (*sig).samplePosition <= s; ++sig)
+                    if (const auto m = (*sig).getMessage(); m.isNoteOn() && m.getChannel() <= numPistas)
+                    {
+                        auto& voz = voces[(size_t) m.getChannel() - 1];
+                        voz.falta = azar.nextInt (390);
+                        voz.sigue = m.getFloatVelocity();
+                    }
+
+                std::array<float, (size_t) numPistas> van {};
+                float suma = 0.0f;
+
+                for (size_t i = 0; i < voces.size(); ++i)
+                {
+                    auto& voz = voces[i];
+
+                    if (voz.falta >= 0 && voz.falta-- == 0)
+                    {
+                        voz.edad = 0;
+                        voz.fuerza = voz.sigue;
+                    }
+
+                    if (voz.edad < largo)
+                        suma += van[i] = voz.fuerza * formas[i][(size_t) voz.edad++];
+                }
+
+                const float entra = std::abs (suma);
+                nivel += (entra > nivel ? 0.01f : 0.0003f) * (entra - nivel);
+                const float baja = nivel > 0.05f ? std::pow (0.05f / nivel, 0.75f) : 1.0f;
+
+                for (size_t i = 0; i < voces.size(); ++i)
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const float sale = baja * van[i] * ((int) i % 2 == c ? 1.0f : 0.6f);
+                        b.addSample (c, s, sale);
+
+                        if (todas)
+                            verdad[(size_t) (reloj / vuelta % 2)][i].setSample (c, (int) (reloj % vuelta) + s, sale);
+                    }
+            }
+
+            enMaster.processBlock (b, nada);
+
+            if (esperar)
+                atender (ocho);
+            else
+                ocho.atenderCaptura();
+
+            reloj += n;
+        }
+    };
+    const auto acabo = [&] { return ! ocho.captura.enCurso(); };
+
+    // Que tan distinto es de lo que debe ser, en dB. Menos es mejor.
+    const auto lejos = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        double falta = 0.0, todo = 1.0e-20;
+
+        for (int c = 0; c < 2; ++c)
+            for (int s = 0; s < b.getNumSamples(); ++s)
+            {
+                const double d = s < a.getNumSamples() ? a.getSample (c, s) - b.getSample (c, s) : 1.0;
+                falta += d * d;
+                todo += (double) b.getSample (c, s) * b.getSample (c, s);
+            }
+
+        return 10.0 * std::log10 (falta / todo + 1.0e-20);
+    };
+    const auto sumar = [&] (const std::vector<const juce::AudioBuffer<float>*>& cuales)
+    {
+        juce::AudioBuffer<float> suma (2, vuelta);
+        suma.clear();
+        for (const auto* b : cuales)
+            for (int c = 0; c < 2; ++c)
+                suma.addFrom (c, 0, *b, c, 0, juce::jmin (vuelta, b->getNumSamples()));
+        return suma;
+    };
+
+    juce::AudioBuffer<float> anterior;
+
+    for (int toma = 0; toma < 3; ++toma)
+    {
+        const auto que = "toma " + juce::String (toma) + ": ";
+        revisar (ocho.capturar().isEmpty(), que + "no empieza");
+        correr ((juce::int64) 100 * vuelta, acabo, true);
+        revisar (ocho.captura.comoVa() == Captura::lista, que + "no acabo: " + ocho.captura.porQueFallo());
+
+        const auto junto = leerWav (ocho.captura.archivoDeTodoJunto (1)[0]);
+        std::vector<const juce::AudioBuffer<float>*> sueltas, estas, otras;
+        for (int i = 0; i < numPistas; ++i)
+        {
+            revisar (ocho.captura.pista (i, 1).suena() == (i < 7), que + "pista de mas o de menos: " + juce::String (i));
+            sueltas.push_back (&ocho.captura.pista (i, 1).sonido);
+            estas.push_back (&verdad[0][(size_t) i]);
+            otras.push_back (&verdad[1][(size_t) i]);
+        }
+        revisar (lejos (sumar (sueltas), junto) < -100.0, que + "las sueltas no suman Todo junto: " + juce::String (lejos (sumar (sueltas), junto), 1) + " dB");
+
+        const auto& suya = verdad[lejos (sumar (estas), junto) < lejos (sumar (otras), junto) ? 0u : 1u];
+        revisar (juce::jmin (lejos (sumar (estas), junto), lejos (sumar (otras), junto)) < -100.0, que + "Todo junto no es lo que sono");
+        juce::String como;
+        for (int i = 0; i < 7; ++i)
+        {
+            const auto cuanto = lejos (ocho.captura.pista (i, 1).sonido, suya[(size_t) i]);
+            como << " " << juce::String (cuanto, 1);
+            revisar (cuanto < -10.0, que + ocho.nombreDePista (i) + " no suena como adentro de Todo junto: " + juce::String (cuanto, 1) + " dB");
+        }
+        std::cout << "  " << que << "cada una contra la suya, dB:" << como << std::endl;
+
+        revisar (toma == 0 || lejos (junto, anterior) > -10.0, que + "con Humano sale igual que la de antes");
+        anterior.makeCopyOf (junto);
+    }
+
+    // Mientras las iguala ya suenan todas, y se puede cancelar sin perder lo que habia.
+    ocho.capturar();
+    correr ((juce::int64) 100 * vuelta, [&] { return ocho.captura.comoVa() == Captura::igualando || acabo(); }, false);
+    revisar (ocho.captura.comoVa() == Captura::igualando && ocho.captura.solo() == -1, "no iguala aparte");
+    fotoDeAudio (ocho, carpeta.getChildFile ("audio-igualando.png"));
+    ocho.captura.cancelar();
+    revisar (ocho.captura.comoVa() == Captura::nada && lejos (leerWav (ocho.captura.archivoDeTodoJunto (1)[0]), anterior) < -100.0, "cancelar al ultimo pierde lo que habia");
+    ocho.setPlayHead (nullptr);
+    enMaster.setPlayHead (nullptr);
+}
+
+// Con un segundo argumento, de 1 a 9, corre solo esa parte: asi se corren todas a la vez. La 7 es el
 // arrastre de verdad y solo corre en un escritorio escondido.
 int main (int argc, char* argv[])
 {
@@ -3782,6 +3986,12 @@ int main (int argc, char* argv[])
         const auto suya = carpeta.getChildFile ("atrasado");
         suya.createDirectory();
         probarBus (suya, 18400);
+    }
+
+    if (parte == 0 || parte == 9)
+    {
+        std::cout << "Las pistas sueltas suman Todo junto" << std::endl;
+        probarQueSumen (carpeta);
     }
 
     if (parte == 0 || parte == 4 || parte == 5)

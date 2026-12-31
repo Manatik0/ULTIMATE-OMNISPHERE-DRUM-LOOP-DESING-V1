@@ -24,6 +24,7 @@ target_sources(Ocho PRIVATE
     Source/PluginEditor.cpp
     Source/Arrastre.cpp
     Source/Captura.cpp
+    Source/Reparto.cpp
     Source/Sonidos.cpp)
 
 target_compile_definitions(Ocho PUBLIC
@@ -36,6 +37,7 @@ juce_add_binary_data(OchoDatos SOURCES Resources/generos.json)
 target_link_libraries(Ocho
     PRIVATE OchoDatos
             juce::juce_audio_utils
+            juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags
            juce::juce_recommended_warning_flags)
 
