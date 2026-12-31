@@ -164,6 +164,7 @@ struct Trabajo
     arrastre::Archivos cuales;
     std::function<void (void*)> alAcabar;
     HMODULE nuestro = nullptr;
+    DWORD delMouse = GetCurrentThreadId();      // el hilo de la ventana donde se apretó el botón
 };
 
 // En su propio hilo, como el de JUCE: así FL sigue andando mientras se arrastra.
@@ -175,6 +176,10 @@ DWORD WINAPI correr (void* dato)
         const std::unique_ptr<Trabajo> trabajo (static_cast<Trabajo*> (dato));
         nuestro = trabajo->nuestro;
         void* donde = nullptr;
+
+        // Los hilos de JUCE hacen esto al nacer. Sin ello, el mouse le sigue llegando nada más a la
+        // ventana donde se apretó: el arrastre no se entera de que lo soltaron y nunca acaba.
+        const bool conMouse = AttachThreadInput (trabajo->delMouse, GetCurrentThreadId(), TRUE) != 0;
 
         if (SUCCEEDED (OleInitialize (nullptr)))
         {
@@ -190,6 +195,9 @@ DWORD WINAPI correr (void* dato)
             datos->Release();
             OleUninitialize();
         }
+
+        if (conMouse)
+            AttachThreadInput (trabajo->delMouse, GetCurrentThreadId(), FALSE);
 
         juce::MessageManager::callAsync ([avisar = std::move (trabajo->alAcabar), donde] { avisar (donde); });
     }

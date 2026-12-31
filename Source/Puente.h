@@ -58,6 +58,7 @@ public:
             orden = pedida;
             lugarDeLaOrden = m;
             llevo = -1;
+            faltan = memoria.todo->faltan.load() / 1000.0 - holgura;
         }
 
         if (pedida == 0 || pedida != memoria.todo->orden.load() || pedida == l.terminada.load() || l.cabe.load() == 0)
@@ -80,7 +81,12 @@ public:
             const double compas = std::ceil (ppq / compartido::negrasPorCompas - 1.0e-6) * compartido::negrasPorCompas;
             desde = juce::jmax (0, (int) std::lround ((compas - ppq) * porNegra));
 
-            if (desde >= n)
+            // FL le da al Mixer una posición atrasada, para compensar lo que tardan los efectos: el
+            // compás que sigue aquí puede ser todavía el de antes de que empiece el patrón.
+            const bool elDeAntes = compas - ppq < faltan;
+            faltan -= n / porNegra;
+
+            if (desde >= n || elDeAntes)
                 return;
 
             llevo = 0;
@@ -266,7 +272,8 @@ private:
 
     // Solo del hilo de audio.
     std::uint32_t orden = 0;
-    double esperado = 0.0;
+    static constexpr double holgura = 0.5;      // negras, por si la orden tarda en llegar
+    double esperado = 0.0, faltan = 0.0;
     int llevo = -1, total = 0, lugarDeLaOrden = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PuenteProcessor)

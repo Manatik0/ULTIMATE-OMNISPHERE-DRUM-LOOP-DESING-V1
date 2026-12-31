@@ -2711,6 +2711,7 @@ struct Mezclador
         ocho.setPlayHead (&cabezal);
         ocho.setRateAndBufferSizeDetails (hz, 2048);
         cabezal.tocando = false;
+        delMixer.tocando = false;
     }
 
     ~Mezclador()                                { ocho.setPlayHead (nullptr); }
@@ -2718,7 +2719,7 @@ struct Mezclador
     PuenteProcessor& agregar (const char* canal)
     {
         auto* p = puentes.add (new PuenteProcessor());
-        p->setPlayHead (&cabezal);
+        p->setPlayHead (&delMixer);
         p->setRateAndBufferSizeDetails (hz, 2048);
         juce::AudioProcessor::TrackProperties suyo;
         suyo.name = juce::String (canal);
@@ -2727,10 +2728,10 @@ struct Mezclador
         return *p;
     }
 
-    // Pasa de 1 a proposito: no se debe recortar.
+    // Pasa de 1 a proposito: no se debe recortar. Cada compas suena distinto, para saber en cual empezo.
     static float sonido (int puente, juce::int64 muestra)
     {
-        return 0.4f * (float) (puente + 1) * (float) ((muestra * 7919 + puente * 31) % 1000 - 500) / 500.0f;
+        return 0.4f * (float) (puente + 1) * (float) (((muestra + muestra / compas * 41) * 7919 + puente * 31) % 1000 - 500) / 500.0f;
     }
 
     void correr (juce::int64 muestras)
@@ -2740,6 +2741,9 @@ struct Mezclador
             const auto lugar = reloj % (loop * compas);
             const int n = (int) juce::jmin (fin - reloj, (juce::int64) (1 + azar.nextInt (2048)), loop * compas - lugar);
             cabezal.ppq = (double) lugar / porNegra;
+            const auto suyo = reloj - atraso;       // lo que apenas va pasando por el Mixer
+            delMixer.tocando = cabezal.tocando && suyo >= 0;
+            delMixer.ppq = (double) (juce::jmax ((juce::int64) 0, suyo) % (loop * compas)) / porNegra;
             const bool antes = azar.nextBool();     // FL no promete a quien llama primero
 
             if (antes)
@@ -2755,8 +2759,8 @@ struct Mezclador
 
                 for (int s = 0; s < n; ++s)
                 {
-                    b.setSample (0, s, sonido (i, reloj + s));
-                    b.setSample (1, s, -sonido (i, reloj + s));
+                    b.setSample (0, s, sonido (i, suyo + s));
+                    b.setSample (1, s, -sonido (i, suyo + s));
                 }
 
                 original.makeCopyOf (b);
@@ -2798,10 +2802,10 @@ struct Mezclador
     }
 
     OchoProcessor& ocho;
-    Cabezal cabezal;
+    Cabezal cabezal, delMixer;
     juce::OwnedArray<PuenteProcessor> puentes;
     juce::Random azar { 11 };
-    juce::int64 reloj = 0;
+    juce::int64 reloj = 0, atraso = 0;
     int loop = 1;                   // compases del patron de FL
     int apagado = -1;
     bool iguales = true;
@@ -3032,7 +3036,7 @@ void probarHiloDelArrastre()
         SetWindowPos (ventana.entera, HWND_TOPMOST, -4000, -4000, 12000, 12000, SWP_SHOWWINDOW | SWP_NOACTIVATE);
         Receptor receptor;
         revisar (RegisterDragDrop (ventana.entera, &receptor) == S_OK, que + ": no se registro");
-        bool aviso = false;
+        bool aviso = false, conMouse = false;
         void* donde = nullptr;
         arrastre::empezar ([] (void* v) { return juce::StringArray (Captura::dondeCayo (v) == Captura::enElRack ? "C:\\fuerte.wav" : "C:\\normal.wav"); },
                            [&] (void* v) { aviso = true; donde = v; });
@@ -3042,6 +3046,14 @@ void probarHiloDelArrastre()
             for (MSG m; PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE);)
                 DispatchMessageW (&m);
 
+            // El boton se apreto en una ventana de este hilo: el mouse debe pasar de aqui al arrastre. Si
+            // no, en FL no se entera de que se movio ni de que lo soltaron, y nunca acaba.
+            GUITHREADINFO este { sizeof (GUITHREADINFO) };
+            wchar_t quien[32] {};
+
+            if (GetGUIThreadInfo (GetCurrentThreadId(), &este) && este.hwndCapture != nullptr && GetClassNameW (este.hwndCapture, quien, 32) > 0)
+                conMouse = conMouse || std::wcscmp (quien, L"CLIPBRDWNDCLASS") == 0;
+
             if (i % 20 == 10)
                 moverMouse (i < 60 ? WM_MOUSEMOVE : caso.escape ? WM_KEYDOWN : WM_LBUTTONUP, i < 60 ? MK_LBUTTON : caso.escape ? VK_ESCAPE : 0);
 
@@ -3049,6 +3061,7 @@ void probarHiloDelArrastre()
         }
 
         revisar (aviso, que + ": el arrastre no acaba");
+        revisar (conMouse, que + ": el arrastre no se queda con el mouse");
         // Windows puede soltarlo antes de que le llegue el Escape, porque aqui no hay boton apretado.
         const bool cancelo = caso.escape && receptor.alSoltar.isEmpty();
         revisar (receptor.alEntrar == caso.espero && (cancelo || receptor.alSoltar == caso.espero),
@@ -3112,6 +3125,31 @@ void probarAudio (const juce::File& carpeta)
                 revisar (enSuLugar, que + "sonando, no empieza en el paso 1");
                 fl.darStop();
             }
+
+        // Con efectos que tardan, FL le da al Mixer una posicion atrasada: en la rola de Manuel, 200 ms.
+        // Aun asi debe empezar en el paso 1 y no un compas antes.
+        for (const int atrasado : { 700, 9600, 18400, 50000, 82000 })
+            for (const int pasos : { 32, 64 })
+                for (const int loop : { 1, 4 })
+                {
+                    const juce::int64 vuelta = pasos / 16 * compas;
+                    ocho.patrones[0].numPasos = pasos;
+                    fl.loop = loop;
+                    fl.atraso = atrasado;
+                    ocho.capturar();
+                    fl.darPlay();
+                    fl.correr (3 * vuelta + atrasado + 3000);
+                    int cual = -1;
+                    for (int c = 0; c < 3 * pasos / 16; ++c)
+                        if (fl.malas (0, 0, 0, c * compas) == 0 && fl.malas (1, 1, 0, c * compas) == 0 && fl.malas (2, 0, 1, c * compas) == 0)
+                            cual = c;
+                    revisar (ocho.captura.comoVa() == Captura::lista && cual > 0 && cual % (pasos / 16) == 0,
+                             juce::String (pasos) + " pasos, FL de " + juce::String (loop) + ", Mixer atrasado " + juce::String (atrasado / 48)
+                                 + " ms: empieza en el compas " + juce::String (cual));
+                    fl.darStop();
+                }
+
+        fl.atraso = 0;
 
         // Stop a la mitad: con el siguiente Play empieza otra vez.
         ocho.patrones[0].numPasos = 32;
@@ -3314,7 +3352,7 @@ void probarAudio (const juce::File& carpeta)
 
 // Uno solo en el bus de baterias: graba una pista a la vez. Cada una suena con su propio
 // volumen y deja cola, para ver que ninguna se cuele en la de otra.
-void probarBus (const juce::File& carpeta)
+void probarBus (const juce::File& carpeta, int atraso)
 {
     constexpr int numPistas = motor::numPistas, compas = Mezclador::compas, cola = 100000;        // la cola pasa de un compas
     const auto destino = carpeta.getChildFile ("audio-bus");
@@ -3324,12 +3362,12 @@ void probarBus (const juce::File& carpeta)
 
     OchoProcessor ocho;
     ocho.captura.carpeta = destino;
-    Cabezal cabezal;
-    cabezal.tocando = false;
+    Cabezal cabezal, delMixer;
+    cabezal.tocando = delMixer.tocando = false;
     ocho.setPlayHead (&cabezal);
     ocho.setRateAndBufferSizeDetails (hz, 2048);
     PuenteProcessor puente;
-    puente.setPlayHead (&cabezal);
+    puente.setPlayHead (&delMixer);
     puente.setRateAndBufferSizeDetails (hz, 2048);
     juce::AudioProcessor::TrackProperties suyo;
     suyo.name = juce::String ("BATERIA");
@@ -3347,6 +3385,7 @@ void probarBus (const juce::File& carpeta)
 
     juce::Random azar { 5 };
     juce::int64 reloj = 0;
+    std::vector<float> enCamino (1 << 18);      // lo que todavia no llega al Mixer
     std::array<juce::int64, 8> ultimo;
     ultimo.fill (-cola);
     std::set<int> sonaron;
@@ -3357,6 +3396,8 @@ void probarBus (const juce::File& carpeta)
         {
             const int n = (int) juce::jmin ((juce::int64) (1 + azar.nextInt (2048)), compas - reloj % compas);
             cabezal.ppq = (double) (reloj % compas) / porNegra;     // el patron de FL dura 1 compas
+            delMixer.tocando = cabezal.tocando && reloj >= atraso;
+            delMixer.ppq = (double) (juce::jmax ((juce::int64) 0, reloj - atraso) % compas) / porNegra;
             juce::AudioBuffer<float> b (2, n);
             juce::MidiBuffer midi;
             ocho.processBlock (b, midi);
@@ -3375,8 +3416,12 @@ void probarBus (const juce::File& carpeta)
                 float suma = 0.0f;
                 for (int i = 0; i < numPistas; ++i)
                     suma += volumen (i) * cae (reloj + s - ultimo[(size_t) i]);
-                b.setSample (0, s, suma);
-                b.setSample (1, s, suma);
+
+                const auto lugar = [&] (juce::int64 cual) -> float& { return enCamino[(size_t) cual % enCamino.size()]; };
+                lugar (reloj + s) = suma;
+                const float llega = reloj + s >= atraso ? lugar (reloj + s - atraso) : 0.0f;
+                b.setSample (0, s, llega);
+                b.setSample (1, s, llega);
             }
 
             juce::MidiBuffer nada;
@@ -3550,7 +3595,7 @@ void probarBus (const juce::File& carpeta)
     // Con otro en el Master, los audios con efectos son los suyos y los limpios siguen siendo los del bus.
     {
         PuenteProcessor enMaster;
-        enMaster.setPlayHead (&cabezal);
+        enMaster.setPlayHead (&delMixer);
         enMaster.setRateAndBufferSizeDetails (hz, 2048);
         suyo.name = juce::String ("Master");
         enMaster.updateTrackProperties (suyo);
@@ -3728,7 +3773,15 @@ int main (int argc, char* argv[])
         probarArrastre (carpeta);
         probarAudio (carpeta);
         std::cout << "Audio con uno solo en el bus" << std::endl;
-        probarBus (carpeta);
+        probarBus (carpeta, 0);
+    }
+
+    if (parte == 0 || parte == 8)
+    {
+        std::cout << "Audio con uno solo en el bus y el Mixer atrasado" << std::endl;
+        const auto suya = carpeta.getChildFile ("atrasado");
+        suya.createDirectory();
+        probarBus (suya, 18400);
     }
 
     if (parte == 0 || parte == 4 || parte == 5)

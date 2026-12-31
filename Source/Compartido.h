@@ -40,8 +40,9 @@ struct Todo
     std::atomic<std::uint32_t> siguiente;   // para darle un número a cada quien
     std::atomic<std::uint32_t> capturador;  // qué plugin de batería está capturando; 0 = ninguno
     std::atomic<std::uint32_t> orden;       // la captura pedida
-    std::atomic<std::uint32_t> armada;      // cuando es igual a orden, arranca en el siguiente compás
+    std::atomic<std::uint32_t> armada;      // cuando es igual a orden, arranca donde empieza el patrón
     std::atomic<std::int32_t> compases;
+    std::atomic<std::int32_t> faltan;       // al armarse, milésimas de negra para que empiece el patrón
     Lugar lugares[numLugares];
 };
 

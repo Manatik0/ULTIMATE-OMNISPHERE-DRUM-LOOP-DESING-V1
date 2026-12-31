@@ -198,6 +198,7 @@ void Captura::avanzar (double posicion, double fin, int patron, int numPasos, do
         patronArmado = patron;
         pasosArmados = numPasos;
         memoria.todo->compases = juce::jmax (1, numPasos / 16);
+        memoria.todo->faltan = (int) std::lround ((otraVuelta - posicion) * 1000.0);
         memoria.todo->armada.store (orden, std::memory_order_release);
     }
 }
