@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <utility>
 
 using juce::Colour;
 using motor::numPistas;
@@ -792,7 +793,8 @@ private:
 class Cuadricula final : public juce::Component
 {
 public:
-    explicit Cuadricula (OchoProcessor& o) : ocho (o) {}
+    // Pinta también el fondo de las filas: así, al mover la luz, no se dibuja lo que está atrás.
+    explicit Cuadricula (OchoProcessor& o) : ocho (o)     { setOpaque (true); }
 
     std::function<void (int, int, juce::Rectangle<int>)> alClicDerecho;
     std::function<void()> alTocar;
@@ -806,10 +808,18 @@ public:
     {
         const auto& patron = ocho.patronEnPantalla();
         const int visibles = pasosVisibles(), primero = primerPaso();
-        const int sonando = ocho.patronSonando == ocho.numPatronEnPantalla() ? ocho.pasoActual.load() - primero : -1;
+        const int sonando = ocho.patronSonando == ocho.numPatronEnPantalla() ? luz - primero : -1;
+
+        g.fillAll (color::fondo);
+        g.setColour (color::panel);
+        for (int pista = 0; pista < numPistas; ++pista)
+            g.fillRect (0, pista * filaAlto + 3, getWidth(), filaAlto - 6);
 
         for (int columna = 0; columna < visibles; ++columna)
         {
+            if (! g.clipRegionIntersects (tira (columna)))
+                continue;
+
             if (columna == sonando)
             {
                 g.setColour (color::texto.withAlpha (0.10f));
@@ -819,6 +829,14 @@ public:
             for (int pista = 0; pista < numPistas; ++pista)
                 pintarPaso (g, patron.leer (pista, primero + columna), pista, columna, columna == sonando);
         }
+    }
+
+    // Mientras suena solo repinta la columna que se apaga y la que se prende.
+    void moverLuz (int ahora)
+    {
+        for (const int paso : { std::exchange (luz, ahora), ahora })
+            if (const int columna = paso - primerPaso(); columna >= 0 && columna < pasosVisibles())
+                repaint (tira (columna));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -910,6 +928,12 @@ private:
         return juce::Rectangle<float> ((float) columna * w, (float) (pista * filaAlto), w, (float) filaAlto).reduced (2.0f, 6.0f);
     }
 
+    // Todo lo que pinta una columna, con el borde de la luz.
+    juce::Rectangle<int> tira (int columna) const
+    {
+        return celda (0, columna).getUnion (celda (numPistas - 1, columna)).expanded (2.0f).getSmallestIntegerContainer();
+    }
+
     bool encontrar (juce::Point<int> donde, int& pista, int& columna) const
     {
         if (! getLocalBounds().contains (donde))
@@ -978,6 +1002,7 @@ private:
     OchoProcessor& ocho;
     bool pintando = false, prender = true;
     int ultimaPista = 0, ultimaColumna = 0;
+    int luz = -1;       // el paso que se ve iluminado
 };
 }
 
@@ -1421,7 +1446,7 @@ private:
         if (paso != pasoVisto)
         {
             pasoVisto = paso;
-            cuadricula.repaint();
+            cuadricula.moverLuz (paso);
         }
 
         // En cuanto Omnisphere la abre sigue solo, sin esperar a que lo diga.
@@ -1992,6 +2017,7 @@ private:
 OchoEditor::OchoEditor (OchoProcessor& procesador)
     : AudioProcessorEditor (procesador), interfaz (std::make_unique<Interfaz> (procesador))
 {
+    setOpaque (true);
     addAndMakeVisible (*interfaz);
     setResizable (true, true);
     getConstrainer()->setFixedAspectRatio ((double) ancho / alto);
@@ -2000,6 +2026,14 @@ OchoEditor::OchoEditor (OchoProcessor& procesador)
 }
 
 OchoEditor::~OchoEditor() = default;
+
+// JUCE dibuja las ventanas con la tarjeta de video (Direct2D) y en FL a veces la nuestra se
+// quedaba transparente. El 0 es el dibujo por software, que no depende de ella.
+void OchoEditor::parentHierarchyChanged()
+{
+    if (auto* ventana = getPeer())
+        ventana->setCurrentRenderingEngine (0);
+}
 
 void OchoEditor::paint (juce::Graphics& g)
 {

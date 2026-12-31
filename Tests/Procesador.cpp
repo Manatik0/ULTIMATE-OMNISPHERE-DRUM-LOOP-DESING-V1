@@ -2229,6 +2229,13 @@ void probarSonidos (const juce::File& carpeta)
         if (fallas > 0)
             return;
 
+        // Sin la tarjeta de video: con ella a veces se quedaba transparente en FL.
+        ventana->setVisible (false);
+        ventana->addToDesktop (0);
+        revisar (ventana->isOpaque() && ventana->getPeer() != nullptr && ventana->getPeer()->getCurrentRenderingEngine() == 0, "la ventana se dibuja con la tarjeta de video");
+        ventana->removeFromDesktop();
+        ventana->setVisible (true);
+
         const auto panel = [&ventana] { return buscarBoton (*ventana, "Todas")->getParentComponent(); };
         const auto seVe = [&] (const juce::String& cual) { auto* b = buscarBoton (*panel(), cual); return panel()->isVisible() && b != nullptr && b->isVisible(); };
         const auto picar = [&] (const juce::String& cual)
