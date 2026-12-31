@@ -34,6 +34,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Librerías sin batería (30 de diciembre de 2026): se usan en una pista con el instrumento Otro, que toma todo lo que no es batería, bajo ni efecto corto (voces, teclas, pads, texturas...).
 - Modo en vivo con su Akai MPK Mini 3 (30 de diciembre de 2026): un pad por pista, que suena al pegarle, y con **Grabar** cae en la cuadrícula mientras el loop da vueltas. Lo arma por capas: primero el bajo, luego un kick, luego unos claps. Los 8 sonidos van en un solo banco de pads. Los tocó todos y dijo que suenan a tiempo y caen donde los toca.
 - Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca.
+- Plantilla de FL (30 de diciembre de 2026): cada rola nueva empieza lista para hacer ritmo. La pista 8 es Bajo y no Ride, y trae 8 patrones de FL, "Batería A" a "Batería H", para armar la rola en el playlist con el plugin en Canción.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -66,6 +67,17 @@ Clic: prende o apaga. Arrastrar: pinta. Clic derecho: fuerza, probabilidad y red
 5. Así quedó en `prueba 888 - Omni Drum.flp` (30 de diciembre de 2026): Omnisphere en la pista 1 del Mixer y, con Auto map outputs, OUT A a H en las pistas 1 a 8. Snare y Clap van a BusCajas (10); los dos hats, Crash y Ride a BusPlatos (11); Kick, Tom y los dos buses a BATERIA (12), y esa al Master.
 
 FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre del `.vst3`, los proyectos guardados dicen que falta, aunque se vuelva a buscar. No lo cambies otra vez.
+
+## Plantilla de FL
+
+Se abre con **Archivo > Nuevo desde plantilla > Ultimate Omni Drum Design** y está en `Documentos\Image-Line\FL Studio\Projects\Templates\Ultimate Omni Drum Design`. Hecha y probada en FL Studio 2026 el 30 de diciembre de 2026.
+
+- Trae solo dos canales, Omnisphere y el plugin, por el puerto 4; la lista ya abierta, con 907 sonidos de Analog Vibes, Electronic Production y Scoring Electronic; un sonido en cada parte; los canales 1 a 8 del Mixer con los buses del punto 5 (el Bajo va directo al Master); y la cuadrícula vacía. La rola sale sin nombre y no pide abrir la lista.
+- "Batería A" a "Batería H" son los patrones 1 a 8 de FL: una nota de 4 compases cada uno, de C5 a G5. El 9 queda a la vista, vacío.
+- Los pads van siempre al plugin y las teclas al canal escogido: en el canal del plugin, **Recibe notas de** > MPK mini 3 > Canal 10. FL apunta el controlador por su lugar en la lista y no por su nombre: si conecta otro, revísalo.
+- `python Tests/plantilla.py "<plantilla.flp>"` la revisa sin tocarla, y ahí se ve cómo se lee un `.flp`.
+- Para cambiarla: rola nueva desde ella, el cambio y **Archivo > Guardar como plantilla...** con el mismo nombre. Después de eso FL sigue trabajando sobre la plantilla: no le des Guardar.
+- El `.flp` lleva por dentro el nombre de su licencia de FL: no va a Git ni se publica.
 
 ## Su MPK Mini 3
 
@@ -216,6 +228,9 @@ Medido con Omnisphere 3.0.1 y comprobado dentro de FL Studio 2026 el 30 de dicie
 - En modo Pattern, FL da vueltas al largo de su propio patrón y la posición regresa al inicio. Un patrón nuestro de 2 compases debe oírse completo aunque el de FL dure 1. En modo Libre, toma de FL la posición dentro del compás y cuenta los compases desde el Play. Compruébalo en FL.
 - Si en FL está apagada la opción "Play truncated notes" (Audio settings, sección Mixer), una nota que empezó antes de donde se le dio Play no se manda. En modo Canción eso deja callada la batería al arrancar a media sección. Se arregla prendiendo esa opción o con una nota por vuelta del patrón.
 - FL le manda los pads al canal escogido en el Channel Rack. Para que siempre le lleguen al plugin: clic derecho en su canal > **Receive notes from** > el controlador. Se graba con el botón del plugin y no con el de FL: ese apunta los pads en el piano roll y sonarían dos veces.
+- Manuel tiene prendido **Auto close** (Audio settings): si otra ventana queda al frente, FL se pausa y se calla, con todo y pads. Cuando él pruebe algo, FL va al frente y las preguntas se hacen al final.
+- Un clic en la ventana de un plugin escoge su canal en el Channel Rack, y las teclas se van con él.
+- Al guardar una rola nueva, FL le propone la carpeta Templates (ya la traía así). Lo que se guarda ahí sale también en la lista de plantillas.
 - Patcher puede llamar a `process()` antes de activar el plugin (lo dice el código de JUCE). Deja todo listo desde el constructor.
 
 ## Fases
@@ -237,6 +252,7 @@ Si la fase 2 falla, confirma puertos y canales y prueba el plugin en el AudioPlu
 - Motor: el mismo patrón da los mismos golpes con bloques de 1, 37, 64, 480, 2048 y tamaños al azar, y cada nota prendida tiene su apagada.
 - VST3: el host de consola carga el archivo, simula Play y confirma notas por los canales 1 a 8.
 - `pluginval --strictness-level 5 <ruta del .vst3>` pasa sin errores (github.com/Tracktion/pluginval).
+- `Tests/plantilla.py` revisa la plantilla de FL.
 - `OchoProcesador <carpeta> <parte>` corre una de sus 5 partes, y se pueden lanzar a la vez en la misma carpeta. Sin el número, corre todas. `OchoHost` usa el `estado.bin` que deja la parte 3.
-- Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, y uno que lee lo que el plugin guardó en un `.flp`. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
+- Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, uno que lee lo que el plugin guardó en un `.flp` y los que armaron la plantilla, con un respaldo de ella. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
 - Que suene, que el groove se sienta bien y que no haya retraso solo lo confirma Manuel oyendo en FL. No lo des por hecho.
