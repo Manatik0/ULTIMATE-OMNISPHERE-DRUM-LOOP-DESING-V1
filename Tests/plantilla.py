@@ -1,4 +1,4 @@
-# Revisa la plantilla de FL Studio sin tocarla: que una rola nueva empiece lista para hacer ritmo.
+# Revisa la plantilla de FL Studio sin tocarla: que una rola nueva abra vacía y lista para escoger librerías.
 #   python Tests/plantilla.py "<plantilla.flp>"
 # Sale con 0 si está bien. Lee el .flp como lo escribe FL Studio 26.2.
 import re, struct, sys
@@ -7,6 +7,7 @@ import xml.etree.ElementTree as E
 NUESTRO, OMNISPHERE = "Ultimate Omni Drum Design", "Omnisphere"
 PUERTO = 4
 LUGARES = 1024                      # canales 9 a 16 por 128 notas: sonidos::Lista::lugares
+LIBRERIAS = 22
 TIPOS = {1: "Kick", 2: "Snare", 3: "Clap", 4: "Closed Hat", 5: "Open Hat", 6: "Tom", 7: "Crash", 8: "Ride", 11: "Bajo"}
 MIXER = {1: "Kick", 2: "Snare", 3: "Clap", 4: "ClosedHat", 5: "OpenHat", 6: "Tom", 7: "Crash", 10: "BusCajas", 11: "BusPlatos", 12: "BATERIA"}
 VAN_A = {1: 12, 2: 10, 3: 10, 4: 11, 5: 11, 6: 12, 7: 11, 10: 12, 11: 12, 12: 0}
@@ -76,13 +77,9 @@ def limpio(t):
     return re.sub(r"&#(\d+);", lambda m: chr(int(m[1])), t)
 
 
-def corto(nombre):
-    """Omnisphere a veces enseña el nombre que el sonido trae por dentro."""
-    return re.split("[│║]", nombre)[-1].strip().lstrip("#").strip()
-
-
 def lista_del_plugin(ocho):
-    """Orden (canal, nota) -> (parte, librería, sonido), como la reparte sonidos::Lista."""
+    """Orden (canal, nota) -> (parte, librería, sonido), como la reparte sonidos::Lista. Antes del
+    nombre van sus librerías: la que manda, con su orden, y las otras que lo traen ("4.2+7+9:")."""
     lista = ocho.find("Lista")
     librerias, lugar, ordenes, cuantos = lista.get("librerias").split("|"), int(lista.get("inicio")), {}, []
     for parte, pista in enumerate(lista):
@@ -90,7 +87,7 @@ def lista_del_plugin(ocho):
         cuantos.append(len(suyos))
         for n in suyos:
             cual, nombre = n.split(":", 1)
-            ordenes[8 + lugar % LUGARES // 128, lugar % 128] = (parte, librerias[int(cual.split(".")[0])], nombre)
+            ordenes[8 + lugar % LUGARES // 128, lugar % 128] = (parte, librerias[int(re.match(r"\d+", cual)[0])], nombre)
             lugar += 1
     return ordenes, cuantos
 
@@ -181,20 +178,25 @@ def revisar(ruta):
          "instrumentos: " + ", ".join(p.get("nombre") for p in pistas))
     bien([int(p.get("nota")) for p in pistas] == [36 if t == 11 else 60 for t in tipos], "cada una con su nota")
 
-    # Omnisphere: la misma lista ya abierta y los mismos sonidos puestos.
+    # Vacío: abre en "Escoge tus librerías", sin ninguna escogida ni sonidos puestos.
+    lista = ocho.find("Lista")
+    bien(ocho.get("estrenar") == "1" and ocho.get("elegidas") == "", "abre vacía: ninguna librería escogida")
+    bien(not any(p.get("sonido") for p in pistas), "ninguna pista trae sonido puesto")
+
+    # Omnisphere: la lista de todas las librerías ya abierta y sus partes calladas.
     xml = xml_de_omnisphere(estado(omni["bloques"]))
     suyas, cuantos = lista_del_plugin(ocho)
     abiertas, controles = lista_de_omnisphere(xml)
     bien(ocho.get("porAbrir") == "0" and min(cuantos) > 0, f"lista de {sum(cuantos)} sonidos, todas las pistas tienen: {cuantos}")
-    bien([int(p.get("tipo")) for p in ocho.find("Lista")] == tipos, "la lista es de estos instrumentos")
+    bien([int(p.get("tipo")) for p in lista] == tipos, "la lista es de estos instrumentos")
+    bien(lista.get("completa") == "1" and len(lista.get("librerias").split("|")) == LIBRERIAS, f"es de las {len(lista.get('librerias').split('|'))} librerías")
     bien(suyas == abiertas, f"es la que Omnisphere trae abierta ({len(abiertas)})")
-    bien(len(controles) == 8 and ocho.find("Lista").get("salidas") == "1", "y trae los controles del Mixer")
+    bien(len(controles) == 8 and lista.get("salidas") == "1", "y trae los controles del Mixer")
     bien([int(re.search(rf' out{i}="(\d+)"', xml)[1]) for i in range(8)] == list(range(8)), "las 8 partes salen de OUT A a OUT H")
-    partes = [limpio(n) for n in re.findall(r'<SynthEngine ?>.*?<ENTRYDESCR name="([^"]*)"', xml, re.S)][:8]
-    puestos = [p.get("sonido", "") for p in pistas]
-    bien([corto(a) for a in partes] == [corto(b) for b in puestos], "sonidos: " + ", ".join(corto(b) or "(ninguno)" for b in puestos))
-    en_la_lista = {(parte, libreria, nombre) for parte, libreria, nombre in suyas.values()}
-    bien(all((i, p.get("libreria"), p.get("sonido")) in en_la_lista for i, p in enumerate(pistas)), "todos están en la lista")
+    partes = re.split(r"<SynthEngine ?>", xml)[1:9]
+    bien(all('<ENTRYDESCR name="Default"' in p for p in partes), "sus partes traen el sonido de fábrica")
+    capas = [c for p in partes for c in re.findall(r'<AENVPARAMS onOff="([^"]*)"', p)]
+    bien(len(capas) == 32 and set(capas) == {"0"}, "y calladas, con sus 4 capas apagadas")
 
     # El Mixer: los canales de Omnisphere y sus buses.
     bien(omni["mixer"] == 1, "Omnisphere en la pista 1 del Mixer")

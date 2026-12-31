@@ -130,6 +130,7 @@ void guardarFoto (const juce::Image& imagen, const juce::File& archivo)
 
 void foto (OchoProcessor& ocho, const juce::File& archivo)
 {
+    ocho.dejarDeEstrenar();     // si no, abre en las librerias
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), archivo);
 }
@@ -163,6 +164,7 @@ juce::TextButton* buscarBoton (juce::Component& c, const juce::String& texto)
 void probarClics (const juce::File& archivo)
 {
     OchoProcessor ocho;
+    ocho.dejarDeEstrenar();
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     auto* rejilla = buscarCuadricula (*ventana);
     revisar (rejilla != nullptr, "no aparece la cuadricula");
@@ -247,6 +249,7 @@ void probarClics (const juce::File& archivo)
 void probarSeguir()
 {
     OchoProcessor ocho;
+    ocho.dejarDeEstrenar();
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     auto* rejilla = buscarCuadricula (*ventana);
     juce::TextButton* letras[8] = {};
@@ -564,6 +567,7 @@ void probarCandado (const juce::File& archivo)
     // El boton, y que se guarde con el proyecto.
     OchoProcessor ocho;
     ocho.cargarGenero (0);
+    ocho.dejarDeEstrenar();
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     auto* boton = dynamic_cast<juce::Button*> (buscarPorID (*ventana, "candado4"));
     revisar (boton != nullptr, "no aparece el candado");
@@ -679,6 +683,7 @@ void probarComplicado (const juce::File& carpeta)
     revisar (hay == ids, "cambio el orden de los parametros: " + hay.joinIntoString (" "));
 
     // En la ventana: no se encima con nada y mueve el parametro.
+    ocho.dejarDeEstrenar();
     const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     juce::Slider* perilla = nullptr;
     std::function<void (juce::Component&)> buscar = [&] (juce::Component& c)
@@ -1166,6 +1171,7 @@ void probarPads (const juce::File& archivo)
 
     // La ventana: Pads pide el de cada pista y no acepta dos veces el mismo.
     OchoProcessor ocho;
+    ocho.dejarDeEstrenar();
     std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
     auto* pads = buscarBoton (*ventana, "Pads");
     auto* grabar = buscarBoton (*ventana, "Grabar");
@@ -1388,16 +1394,65 @@ void probarSonidos (const juce::File& carpeta)
 
     OchoProcessor ocho;
     ocho.carpetaDeOmnisphere = omnisphere;
-    revisar (sonidos::libreriasDe (ocho.catalogo()) == juce::StringArray ({ "Arpegios", "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno", "Voces" }), "no ofrece todas las librerias");
-    revisar (! ocho.tieneSonidos (0), "sin lista no hay sonidos");
-    revisar (ocho.hacerLista ({}).contains ("al menos una") && ocho.hacerLista ({ "Tres", "Voces" }).contains ("Otro") && ! archivo.existsAsFile(), "hizo una lista vacia");
-    revisar (ocho.hacerLista ({ "Dos", "Uno" }).isEmpty() && archivo.existsAsFile(), "no hizo la lista");
+    const juce::StringArray todas { "Arpegios", "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno", "Voces" };
+    revisar (sonidos::libreriasDe (ocho.catalogo()) == todas, "no ofrece todas las librerias");
+    const auto guardarYAbrir = [&omnisphere] (OchoProcessor& o)
+    {
+        juce::MemoryBlock estado;
+        o.getStateInformation (estado);
+        auto copia = std::make_unique<OchoProcessor>();
+        copia->carpetaDeOmnisphere = omnisphere;
+        copia->setStateInformation (estado.getData(), (int) estado.getSize());
+        return copia;
+    };
 
+    // Recien puesto esta vacio, y asi se guarda: es como va en la plantilla.
+    {
+        revisar (ocho.estaVacio() && ocho.libreriasElegidas().isEmpty() && ! ocho.tieneSonidos (0) && ! ocho.haySonidos (0), "no empieza vacio");
+        const auto copia = guardarYAbrir (ocho);
+        revisar (copia->estaVacio(), "una rola nueva desde la plantilla no abre vacia");
+        copia->elegirLibrerias ({ "Dos", "Uno" });
+        const auto escogidas = guardarYAbrir (*copia);
+        revisar (! copia->estaVacio() && ! escogidas->estaVacio() && escogidas->libreriasElegidas() == juce::StringArray { "Dos", "Uno" }, "las librerias escogidas no se guardan");
+        copia->elegirLibrerias ({});
+        copia->dejarDeEstrenar();
+        revisar (! guardarYAbrir (*copia)->estaVacio(), "ya cerro las librerias y se las vuelve a abrir");
+
+        // Con puras pistas de Otro no hay de donde hasta que escoja.
+        for (int i = 0; i < 8; ++i)
+            copia->ponerInstrumento (i, Tipo::otro);
+        revisar (copia->hacerLista().contains ("al menos una") && ! archivo.existsAsFile() && ! copia->faltaAbrirLista(), "hizo una lista vacia");
+    }
+
+    // La lista: los sonidos de todas las librerias aunque no haya escogido ninguna. Cada nombre
+    // va una vez por pista y sabe en cuales viene.
+    revisar (ocho.hacerLista().isEmpty() && archivo.existsAsFile(), "no hizo la lista");
     auto enArchivo = leerLista (archivo);
-    revisar ((int) enArchivo.size() == ocho.listaDeSonidos()->cuantos() && enArchivo.size() == 8 * 8 + 2 + 2 + 2 + 2, "la lista mide " + juce::String ((int) enArchivo.size()));
+    revisar ((int) enArchivo.size() == ocho.listaDeSonidos()->cuantos() && enArchivo.size() == 245, "la lista mide " + juce::String ((int) enArchivo.size()));
     for (const auto& [orden, r] : enArchivo)
         revisar (std::any_of (catalogo.begin(), catalogo.end(), [&r_ = r, &ocho] (const auto& s)
                  { return s.nombre == r_.nombre && s.libreria == r_.libreria && s.tipo == ocho.tipoDePista (r_.parte); }), "un sonido en la parte equivocada");
+    {
+        const auto lista = ocho.listaDeSonidos();
+        revisar (lista->completa && lista->conSalidas && lista->librerias == todas && lista->deOtro.isEmpty(), "la lista no es de todas las librerias");
+
+        for (size_t i = 0; i < 8; ++i)
+        {
+            std::map<juce::String, juce::StringArray> hay, dice;    // nombre -> librerias
+            for (const auto& s : catalogo)
+                if (s.tipo == lista->tipos[i])
+                    hay[s.corto().trim()].addIfNotAlreadyThere (s.libreria);
+            for (const auto& s : lista->pistas[i])
+            {
+                auto& suyas = dice[s.corto().trim()];
+                revisar (suyas.isEmpty(), "repite " + s.corto());
+                suyas.add (s.libreria);
+                suyas.addArray (s.tambien);
+            }
+            revisar (hay == dice, "le faltan sonidos o librerias a la pista " + juce::String ((int) i + 1));
+        }
+    }
+    ocho.elegirLibrerias ({ "Dos", "Uno" });
 
     // Corre el plugin en Stop o en Play y apunta lo que Omnisphere obedeceria.
     Cabezal cabezal;
@@ -1406,13 +1461,17 @@ void probarSonidos (const juce::File& carpeta)
     std::map<int, Renglon> obedece;     // parte -> sonido
     std::map<int, int> salidas;         // parte -> salida
     std::vector<Evento> salen;
-    const auto correr = [&] (OchoProcessor& o, int bloques, int tamano)
+    std::map<int, int> sonando;         // las ordenes pueden ir varias juntas por un canal
+    bool sigue = false;
+    const auto correr = [&] (OchoProcessor& o, int bloques, int tamano, bool quedaSonando = false)      // y se apaga en la que sigue
     {
+        if (! std::exchange (sigue, quedaSonando))
+            sonando.clear();
+
         obedece.clear();
         salidas.clear();
         salen.clear();
         o.setPlayHead (&cabezal);
-        std::map<int, int> sonando;     // las ordenes pueden ir varias juntas por un canal
         for (int b = 0; b < bloques; ++b)
         {
             juce::AudioBuffer<float> audio (2, tamano);
@@ -1420,9 +1479,14 @@ void probarSonidos (const juce::File& carpeta)
             o.processBlock (audio, midi);
             if (cabezal.tocando)
                 cabezal.ppq += tamano / porNegra;
+            std::map<int, int> ordenEn;     // numero de nota -> muestra: Omnisphere la pierde si ahi mismo se apaga otra igual
             for (const auto meta : midi)
             {
                 const auto m = meta.getMessage();
+                if (m.isNoteOn() && m.getChannel() >= 9)
+                    ordenEn[m.getNoteNumber()] = meta.samplePosition;
+                if (const auto r = ordenEn.find (m.getNoteNumber()); m.isNoteOff() && r != ordenEn.end())
+                    revisar (r->second != meta.samplePosition, "un apagado tapa una orden");
                 if (m.isController())
                 {
                     revisar (m.getChannel() == 16 && m.getControllerNumber() >= 102 && m.getControllerNumber() < 110 && b == 0, "un control que no toca");
@@ -1443,7 +1507,7 @@ void probarSonidos (const juce::File& carpeta)
                 }
             }
         }
-        if (! cabezal.tocando)
+        if (! cabezal.tocando && ! quedaSonando)
             for (const auto& s : sonando)
                 revisar (s.second == 0, "queda sonando algo en Stop");
     };
@@ -1520,7 +1584,7 @@ void probarSonidos (const juce::File& carpeta)
                      "un proyecto de antes abre mal");
             revisar (! copia.listaDeSonidos()->texto().contains ("out0"), "inventa que la lista de antes trae salidas");
             const auto deAntes = copia.listaDeSonidos()->inicio;
-            revisar (copia.hacerLista ({ "Dos", "Uno" }).isEmpty() && copia.faltaAbrirLista() && copia.listaDeSonidos()->inicio == deAntes, "no pide abrir la lista con salidas");
+            revisar (copia.hacerLista().isEmpty() && copia.faltaAbrirLista() && copia.listaDeSonidos()->inicio == deAntes, "no pide abrir la lista con salidas");
         }
 
         ocho.ponerCanalDeOmnisphere (1);
@@ -1552,12 +1616,12 @@ void probarSonidos (const juce::File& carpeta)
         ocho.cambiarSonido (0, 1);
         const auto inicio = ocho.sonidoDePista (0).nombre;
         revisar (primero.isEmpty() && inicio.isNotEmpty(), "el primer clic no pone sonido");
-        for (int i = 0; i < 12; ++i)
+        for (int i = 0; i < 7; ++i)
         {
             vistos.insert (ocho.sonidoDePista (0).nombre);
             ocho.cambiarSonido (0, 1);
         }
-        revisar (vistos.size() == 12 && ocho.sonidoDePista (0).nombre == inicio, "la flecha no pasa por todos");
+        revisar (vistos.size() == 7 && ocho.sonidoDePista (0).nombre == inicio, "la flecha no pasa una vez por cada uno");
         ocho.cambiarSonido (0, -1);
         ocho.cambiarSonido (0, 1);
         revisar (ocho.sonidoDePista (0).nombre == inicio, "ir y regresar no da el mismo");
@@ -1572,7 +1636,7 @@ void probarSonidos (const juce::File& carpeta)
         ocho.cambiarSonido (1, 1);
         correr (ocho, 180, 512);
         const auto prendidas = soloPrendidas (salen);
-        revisar (quedo (ocho, 1) && prendidas.size() == 2 && prendidas[1].canal == 2 && prendidas[1].muestra == 0, "en Play cambia mal o suena de mas");
+        revisar (quedo (ocho, 1) && prendidas.size() == 2 && prendidas[0].canal == 2 && prendidas[0].muestra == 0, "en Play cambia mal o suena de mas");
         correr (ocho, 4, 512);      // ya sin golpes sonando
         ocho.limpiarPatron();
         cabezal.tocando = false;
@@ -1600,6 +1664,46 @@ void probarSonidos (const juce::File& carpeta)
         correr (ocho, 4, 512);
     }
 
+    // Omnisphere no ve el canal al apagar: si en la muestra de una orden se apaga despues otra nota
+    // con su numero, la pierde. Pasaba con el Bajo sonando. correr() revisa que nunca salgan asi.
+    {
+        const int nota = ocho.notaDePista (7);
+        ocho.cambiarNota (7, ocho.listaDeSonidos()->lugar (0, 2) % 128);
+        const auto cambiarDos = [&] (int tamano)
+        {
+            ocho.escogerSonido (0, 2);
+            ocho.escogerSonido (7, 1);
+            correr (ocho, 2000 / tamano + 4, tamano);
+            revisar (obedece.size() == 2 && quedo (ocho, 0) && quedo (ocho, 7), "no manda las dos ordenes");
+            revisar (std::any_of (salen.begin(), salen.end(), [] (const Evento& e) { return e.canal == 8 && ! e.prende && e.muestra == 0; }), "la prueba no apaga nada en esa muestra");
+            cabezal = {};
+            cabezal.tocando = false;
+            correr (ocho, 48000 / tamano, tamano);
+        };
+
+        for (const int tamano : { 1, 37, 512, 2048 })
+        {
+            ocho.asignarPad (7, ocho.padDePista (7));       // la hace sonar en Stop
+            correr (ocho, 1, tamano, true);
+            revisar (salen.size() == 1 && salen[0].canal == 8 && salen[0].prende, "no suena la ultima pista");
+            cambiarDos (tamano);
+        }
+
+        // En Play, justo cuando acaba el golpe.
+        ocho.patrones[0].escribir (7, 0, { true, 100, 100, motor::Redoble::ninguno });
+        cabezal = {};
+        correr (ocho, 6000, 1);
+        const auto golpe = salen;
+        revisar (golpe.size() == 2 && ! golpe[1].prende, "el golpe no acaba a tiempo");
+        cabezal.tocando = false;
+        correr (ocho, 4, 1);
+        cabezal = {};
+        correr (ocho, (int) golpe.back().muestra, 1, true);
+        cambiarDos (1);
+        ocho.limpiarPatron();
+        ocho.cambiarNota (7, nota);
+    }
+
     // Nuevos sonidos: cambia los abiertos y respeta los candados.
     ocho.cerrarPista (2, true);
     ocho.cerrarPista (5, true);
@@ -1616,15 +1720,16 @@ void probarSonidos (const juce::File& carpeta)
         std::array<sonidos::Sonido, 8> antes;
         for (int i = 0; i < 8; ++i)
             antes[(size_t) i] = ocho.sonidoDePista (i);
-        revisar (ocho.nuevosSonidos (azar).contains ("Deshacer"), "no dice que hay Deshacer");
+        const auto dice = ocho.nuevosSonidos (azar);
+        const auto kit = dice.fromFirstOccurrenceOf ("Sonidos nuevos de ", false, false).upToFirstOccurrenceOf (".", false, false);
+        revisar (dice.contains ("Deshacer"), "no dice que hay Deshacer");
         correr (ocho, 4, 512);
         for (const int i : { 0, 1, 3, 4, 6, 7 })
         {
-            // "Kick 1" esta en Uno y en Dos: cambiar de una a la otra tampoco vale.
             revisar (quedo (ocho, i) && ocho.sonidoDePista (i).corto() != antes[(size_t) i].corto(), "Nuevos sonidos dejo el mismo en la pista " + juce::String (i + 1));
-            revisar (ocho.sonidoDePista (i).libreria == ocho.sonidoDePista (0).libreria, "Nuevos sonidos mezcla librerias");
+            revisar (ocho.sonidoDePista (i).vieneEn (kit), "Nuevos sonidos mezcla librerias");
         }
-        usadas.insert (ocho.sonidoDePista (0).libreria);
+        usadas.insert (kit);
         if (vez % 4 == 0)
         {
             revisar (ocho.deshacer().isEmpty(), "Deshacer se queja sin razon");
@@ -1634,7 +1739,7 @@ void probarSonidos (const juce::File& carpeta)
         }
     }
 
-    revisar (usadas.size() == 2, "Nuevos sonidos no usa todas las librerias");
+    revisar (usadas == std::set<juce::String> { "Dos", "Uno" }, "Nuevos sonidos no usa las librerias escogidas");
 
     // Con el candado puesto, las flechas si cambian: es a proposito.
     ocho.cambiarSonido (2, 1);
@@ -1657,17 +1762,42 @@ void probarSonidos (const juce::File& carpeta)
         correr (ocho, 4, 512);
     }
 
-    // Escoger una libreria: todo sale de ahi.
-    ocho.elegirLibreria ("Dos");
-    for (int vez = 0; vez < 20; ++vez)
+    // Escoger otras: al momento todo sale de ahi, sin hacer ni abrir otra lista.
     {
-        ocho.nuevosSonidos (azar);
-        for (const int i : { 0, 1, 3, 4, 6, 7 })
-            revisar (ocho.sonidoDePista (i).libreria == "Dos", "sale de otra libreria");
-        ocho.cambiarSonido (0, vez % 2 == 0 ? 1 : -1);
-        revisar (ocho.sonidoDePista (0).libreria == "Dos", "la flecha se sale de la libreria");
+        const auto texto = archivo.loadFileAsString();
+        const auto escrita = archivo.getLastModificationTime();
+
+        for (const auto& escogidas : { juce::StringArray { "Dos" }, juce::StringArray { "Grande 3" }, juce::StringArray { "Arpegios", "Grande 5" }, juce::StringArray { "Uno" } })
+        {
+            ocho.elegirLibrerias (escogidas);
+            const auto deEllas = [&] (int i) { return escogidas.contains (ocho.libreriaDe (ocho.sonidoDePista (i))); };
+            const auto cuales = escogidas.joinIntoString (", ");
+
+            for (int vez = 0; vez < 20; ++vez)
+            {
+                const auto dice = ocho.nuevosSonidos (azar);
+                correr (ocho, 4, 512);
+                for (const int i : { 0, 1, 3, 4, 6, 7 })
+                    revisar (obedece.count (i) > 0 ? quedo (ocho, i) && deEllas (i)
+                                                   : i > 1 && dice.fromFirstOccurrenceOf ("Se quedaron igual", false, false).contains (ocho.nombreDePista (i)),
+                             "Nuevos sonidos se sale de " + cuales);
+                ocho.cambiarSonido (0, vez % 2 == 0 ? 1 : -1);
+                correr (ocho, 100, 512);
+                revisar (quedo (ocho, 0) && deEllas (0), "la flecha se sale de " + cuales);
+            }
+        }
+        revisar (! ocho.faltaAbrirLista() && ! ocho.faltanLosPasos() && ocho.loQueFalta().isEmpty() && archivo.loadFileAsString() == texto
+                 && archivo.getLastModificationTime() == escrita, "escoger librerias obliga a abrir otra lista");
+
+        // Lo que no traen, lo dice.
+        ocho.elegirLibrerias ({ "Grande 3" });
+        revisar (ocho.tieneSonidos (6) && ! ocho.haySonidos (6) && ocho.cambiarSonido (6, 1).contains ("no traen Crash"), "no dice lo que no traen sus librerias");
+        ocho.elegirLibrerias ({ "Tres" });
+        revisar (ocho.nuevosSonidos (azar).contains (txt ("Escoge otra librer\xc3\xad" "a")) && ! ocho.faltanLosPasos(), "con una libreria sin bateria no avisa");
+        ocho.elegirLibrerias ({ "Dos" });
+        correr (ocho, 4, 512);
+        revisar (salen.empty(), "escoger librerias cambia sonidos solo");
     }
-    correr (ocho, 4, 512);
 
     for (int i = 0; i < 8; ++i)
         ocho.cerrarPista (i, true);
@@ -1683,7 +1813,12 @@ void probarSonidos (const juce::File& carpeta)
         copia.setStateInformation (estado.getData(), (int) estado.getSize());
         copia.getStateInformation (otraVez);
         revisar (estado == otraVez, "los sonidos no se guardan igual");
-        revisar (copia.libreriaElegida() == "Dos" && copia.listaDeSonidos()->texto() == ocho.listaDeSonidos()->texto(), "la lista no regresa igual");
+        const auto suya = copia.listaDeSonidos(), original = ocho.listaDeSonidos();
+        revisar (copia.libreriasElegidas() == juce::StringArray { "Dos" } && suya->texto() == original->texto() && suya->completa, "la lista no regresa igual");
+        for (size_t i = 0; i < 8; ++i)
+            revisar (std::equal (suya->pistas[i].begin(), suya->pistas[i].end(), original->pistas[i].begin(), original->pistas[i].end(),
+                                 [] (const auto& a, const auto& b) { return a.tambien == b.tambien && a.orden == b.orden; })
+                     && copia.sonidoDePista ((int) i).tambien == ocho.sonidoDePista ((int) i).tambien, "la lista olvida en que librerias viene cada sonido");
         copia.prepareToPlay (hz, 512);
         copia.setRateAndBufferSizeDetails (hz, 512);
         correr (copia, 100, 512);
@@ -1703,8 +1838,7 @@ void probarSonidos (const juce::File& carpeta)
     // Hacerla igual sirve con la que ya esta en Omnisphere; una distinta ocupa otros lugares.
     {
         const auto texto = archivo.loadFileAsString();
-        const auto anterior = ocho.listaDeSonidos();
-        ocho.hacerLista ({ "Dos", "Uno" });
+        ocho.hacerLista();
         revisar (archivo.loadFileAsString() == texto, "la misma lista cambio de lugares");
         revisar (! ocho.faltaAbrirLista(), "pide abrir otra vez la misma lista");
 
@@ -1712,7 +1846,10 @@ void probarSonidos (const juce::File& carpeta)
         ocho.cerrarPista (0, false);
         ocho.nuevosSonidos (azar);
         const auto puesto = ocho.sonidoDePista (0);
-        ocho.hacerLista ({ "Uno" });
+        ocho.ponerInstrumento (2, Tipo::shaker);
+        revisar (ocho.loQueFalta() == juce::StringArray { "Shaker" } && ! ocho.tieneSonidos (2) && ! ocho.faltaAbrirLista() && ! ocho.faltanLosPasos(), "no sabe que falta el Shaker");
+        ocho.hacerLista();
+        revisar (ocho.loQueFalta().isEmpty() && ocho.tieneSonidos (2) && ocho.faltanLosPasos(), "la lista nueva no trae el Shaker");
         correr (ocho, 4, 512);
         revisar (ocho.faltaAbrirLista() && ocho.deshacer().contains ("Primero abre") && ocho.hayDeshacer() && ocho.sonidoDePista (0).es (puesto), "Deshacer sin la lista abierta");
         correr (ocho, 4, 512);
@@ -1727,27 +1864,115 @@ void probarSonidos (const juce::File& carpeta)
         copia.setStateInformation (estado.getData(), (int) estado.getSize());
         revisar (! copia.faltaAbrirLista(), "al abrir el proyecto pide la lista otra vez");
         const auto nueva = leerLista (archivo);
-        revisar (ocho.libreriaElegida().isEmpty(), "sigue escogida una libreria que ya no esta");
         for (const auto& [orden, r] : nueva)
             revisar (enArchivo.count (orden) == 0, "una orden nueva significa otra cosa en la lista vieja");
         enArchivo = nueva;
     }
 
-    // Mas de 1,024: caben parejo y sin repetir orden.
+    // Un proyecto de antes trae una lista de sus librerias nada mas: abre como estaba y no pide
+    // abrir nada mientras no escoja otra.
     {
+        OchoProcessor base;
+        base.carpetaDeOmnisphere = omnisphere;
+        base.hacerLista();
+        base.yaAbrioLista();
+        juce::MemoryBlock estado;
+        base.getStateInformation (estado);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (estado.getData(), (int) estado.getSize());
+        auto* suLista = xml->getChildByName ("Lista");
+        int i = 0;
+
+        for (const auto* de : { "elegidas", "estrenar" })
+            xml->removeAttribute (de);
+        for (const auto* de : { "completa", "deOtro" })
+            suLista->removeAttribute (de);
+        suLista->setAttribute ("librerias", "Dos|Uno");
+        suLista->setAttribute ("inicio", 100);
+        for (auto* pista : suLista->getChildIterator())
+        {
+            juce::StringArray nombres;
+            for (const auto& s : catalogo)
+                if (s.tipo == base.tipoDePista (i) && (s.libreria == "Dos" || s.libreria == "Uno"))
+                    nombres.add ((s.libreria == "Dos" ? "0:" : "1:") + s.nombre);
+            pista->setAttribute ("nombres", nombres.joinIntoString ("|"));
+            ++i;
+        }
+
+        const auto abrir = [&] (OchoProcessor& o, const juce::String& filtro)
+        {
+            xml->setAttribute ("libreria", filtro);
+            juce::AudioProcessor::copyXmlToBinary (*xml, estado);
+            o.carpetaDeOmnisphere = omnisphere;
+            o.setStateInformation (estado.getData(), (int) estado.getSize());
+            o.prepareToPlay (hz, 512);
+            o.setRateAndBufferSizeDetails (hz, 512);
+        };
+        OchoProcessor o, una;
+        abrir (una, "Uno");
+        revisar (una.libreriasElegidas() == juce::StringArray { "Uno" }, "un proyecto de antes pierde su libreria");
+        abrir (o, {});
+        const auto vieja = o.listaDeSonidos();
+        revisar (! o.estaVacio() && ! o.faltaAbrirLista() && ! o.faltanLosPasos() && o.loQueFalta().isEmpty() && o.puedeCambiarSalidas()
+                 && o.libreriasElegidas() == juce::StringArray { "Dos", "Uno" } && ! vieja->completa && vieja->cuantos() == 28 + 44, "un proyecto de antes no abre como estaba");
+
+        archivo.replaceWithText (vieja->texto(), false, false, "\n");
+        enArchivo = leerLista (archivo);
+        cabezal = {};
+        cabezal.tocando = false;
+        for (int vez = 0; vez < 20; ++vez)
+        {
+            o.nuevosSonidos (azar);
+            correr (o, 4, 512);
+            for (int p = 0; p < 8; ++p)
+                revisar (quedo (o, p), "con la lista de antes cambia mal");
+        }
+        revisar (guardarYAbrir (o)->listaDeSonidos()->texto() == vieja->texto() && ! guardarYAbrir (o)->faltaAbrirLista(), "la lista de antes no se vuelve a guardar igual");
+
+        // Una libreria que no trae: lo dice, y lo demas sigue. Con esa sola, van los pasos.
+        o.elegirLibrerias ({ "Grande 1", "Uno" });
+        revisar (o.loQueFalta() == juce::StringArray { "Grande 1" } && o.haySonidos (0) && ! o.faltanLosPasos(), "no sabe que falta una libreria");
+        o.elegirLibrerias ({ "Grande 1" });
+        revisar (! o.haySonidos (0) && o.faltanLosPasos(), "no pide los pasos para la libreria que falta");
+        const auto puesto = o.sonidoDePista (0).corto();
+
+        // Ahora no: se queda con la que ya trae Omnisphere.
+        revisar (o.hacerLista().isEmpty() && o.faltaAbrirLista() && o.loQueFalta().isEmpty() && o.listaDeSonidos()->completa, "no hace la lista completa");
+        revisar (o.dejarLaDeAntes() && ! o.faltaAbrirLista() && o.listaDeSonidos()->texto() == vieja->texto() && ! o.dejarLaDeAntes(), "Ahora no pierde la lista de antes");
+        o.elegirLibrerias ({ "Dos", "Uno" });
+        o.nuevosSonidos (azar);
+        correr (o, 4, 512);
+        revisar (quedo (o, 0), "tras Ahora no los sonidos ya no cambian");
+
+        // Y si la abre, Deshacer encuentra el sonido aunque ahora salga de otra libreria.
+        o.hacerLista();
+        o.yaAbrioLista();
+        const auto nueva = leerLista (archivo);
+        for (const auto& [orden, r] : nueva)
+            revisar (enArchivo.count (orden) == 0, "la lista completa ocupa lugares de la de antes");
+        enArchivo = nueva;
+        correr (o, 4, 512);
+        revisar (o.deshacer().isEmpty(), "Deshacer no conoce los sonidos de la lista de antes");
+        correr (o, 4, 512);
+        revisar (o.sonidoDePista (0).corto() == puesto && quedo (o, 0), "Deshacer no encuentra el sonido en la lista completa");
+        o.setPlayHead (nullptr);
+    }
+
+    // Mas de 1,024: ceden las pistas que traen mas y ninguna libreria se queda sin lugares.
+    {
+        // 122 kicks, 90 snares, 5 claps, 8 hats y cuatro veces 203 bajos: no caben.
         OchoProcessor grande;
         grande.carpetaDeOmnisphere = omnisphere;
-        grande.ponerInstrumento (7, Tipo::bajo);
-        revisar (grande.hacerLista ({ "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Tres", "Uno" }).isEmpty(), "no hizo la lista grande");
-        const auto todo = leerLista (archivo);
+        for (int i = 4; i < 8; ++i)
+            grande.ponerInstrumento (i, Tipo::bajo);
+        revisar (grande.hacerLista().isEmpty(), "no hizo la lista grande");
         const auto lista = grande.listaDeSonidos();
-        revisar ((int) todo.size() == lista->cuantos() && todo.size() <= 1024 && todo.size() > 1000, "lista grande de " + juce::String ((int) todo.size()));
-        revisar (lista->pistas[0].size() == 418 && lista->pistas[1].size() == 418 && lista->pistas[7].size() == 128 + 6 && lista->pistas[5].size() == 18, "reparte mal los lugares");
-        revisar (lista->pistas[0].front().libreria == "Dos" && lista->pistas[0].back().libreria == "Uno", "recorta de un solo lado");
+        const auto& bajos = lista->pistas[7];
+        revisar (leerLista (archivo).size() == 1021 && lista->cuantos() == 1021, "lista grande de " + juce::String (lista->cuantos()));
+        revisar (lista->pistas[0].size() == 122 && lista->pistas[1].size() == 90 && lista->pistas[3].size() == 8 && bajos.size() == 199, "reparte mal los lugares");
+        revisar (std::count_if (bajos.begin(), bajos.end(), [] (const auto& s) { return s.vieneEn ("Tres"); }) == 6 && bajos.front().corto() == "Ocho 1"
+                 && std::none_of (bajos.begin(), bajos.end(), [] (const auto& s) { return s.corto() == "Ocho 200"; }), "recorta de un solo lado");
 
-        // En Otro, con pocas librerias salen todos; con muchas, 128 de cada una y ceden
-        // las teclas, que son 200.
-        grande.ponerInstrumento (7, Tipo::otro);
+        // En Otro van solo las librerias escogidas. Si no caben, ceden las teclas, que son 200.
         const auto porGrupo = [&grande]
         {
             std::map<int, int> cuantos;
@@ -1756,9 +1981,18 @@ void probarSonidos (const juce::File& carpeta)
                     ++cuantos[s.orden];
             return cuantos;
         };
-        revisar (grande.hacerLista ({ "Uno", "Voces" }).isEmpty() && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 200 }, { 7, 4 }, { 9, 2 } }, "Otro no trae todo");
-        revisar (grande.hacerLista ({ "Grande 1", "Grande 2", "Grande 3", "Uno", "Voces" }).isEmpty()
-                 && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 119 }, { 7, 4 }, { 9, 2 } }, "Otro reparte mal los grupos");
+        for (int i = 4; i < 8; ++i)
+            grande.ponerInstrumento (i, i == 7 ? Tipo::otro : Tipo::tom);
+        grande.elegirLibrerias ({ "Uno", "Voces" });
+        revisar (grande.hacerLista().isEmpty() && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 200 }, { 7, 4 }, { 9, 2 } }
+                 && grande.listaDeSonidos()->pistas[7].size() == 212 && grande.loQueFalta().isEmpty(), "Otro no trae todo");
+        grande.elegirLibrerias ({ "Arpegios", "Uno", "Voces" });
+        revisar (grande.loQueFalta() == juce::StringArray { "Arpegios (Otro)" }, "no sabe que a Otro le falta una libreria");
+        grande.elegirLibrerias ({ "Uno", "Voces" });
+        for (int i = 3; i < 8; ++i)
+            grande.ponerInstrumento (i, Tipo::otro);
+        revisar (grande.hacerLista().isEmpty() && porGrupo() == std::map<int, int> { { 0, 3 }, { 1, 149 }, { 7, 4 }, { 9, 2 } }
+                 && grande.listaDeSonidos()->cuantos() == 122 + 90 + 5 + 5 * 161, "Otro reparte mal los grupos");
         const auto deOtro = grande.listaDeSonidos();
 
         juce::MemoryBlock estado;
@@ -1766,7 +2000,7 @@ void probarSonidos (const juce::File& carpeta)
         OchoProcessor copia;
         copia.setStateInformation (estado.getData(), (int) estado.getSize());
         const auto regresa = copia.listaDeSonidos();
-        bool igual = regresa->texto() == deOtro->texto();
+        bool igual = regresa->texto() == deOtro->texto() && regresa->deOtro == juce::StringArray { "Uno", "Voces" } && copia.loQueFalta().isEmpty();
         for (size_t n = 0; igual && n < deOtro->pistas[7].size(); ++n)
             igual = regresa->pistas[7][n].orden == deOtro->pistas[7][n].orden;
         revisar (igual, "los grupos de Otro no se guardan");
@@ -1776,13 +2010,14 @@ void probarSonidos (const juce::File& carpeta)
     {
         OchoProcessor o;
         o.carpetaDeOmnisphere = omnisphere;
-        o.hacerLista ({ "Dos", "Tres" });
+        o.elegirLibrerias ({ "Dos", "Tres" });
+        o.hacerLista();
         o.yaAbrioLista();
         enArchivo = leerLista (archivo);
         o.cambiarSonido (7, 1);
         o.ponerInstrumento (7, Tipo::bajo);
         revisar (o.nombreDePista (7) == "Bajo" && o.notaDePista (7) == 36 && ! o.tieneSonidos (7) && o.sonidoDePista (7).nombre.isEmpty(), "Ride a Bajo");
-        o.hacerLista ({ "Dos", "Tres" });
+        o.hacerLista();
         revisar (o.faltaAbrirLista(), "cambio la lista y no pide abrirla");
         o.yaAbrioLista();
         enArchivo = leerLista (archivo);
@@ -1842,7 +2077,8 @@ void probarSonidos (const juce::File& carpeta)
         poner (o, "mute8", 0.0f);
 
         // Su sonido se prueba mas tiempo, y no decide de que libreria sale el kit.
-        revisar (o.hacerLista ({ "Dos", "Voces" }).isEmpty() && o.tieneSonidos (7), "Otro no usa la libreria sin bateria");
+        o.elegirLibrerias ({ "Dos", "Voces" });
+        revisar (o.hacerLista().isEmpty() && o.tieneSonidos (7), "Otro no usa la libreria sin bateria");
         o.yaAbrioLista();
         enArchivo = leerLista (archivo);
         o.prepareToPlay (hz, 512);
@@ -1854,15 +2090,32 @@ void probarSonidos (const juce::File& carpeta)
                  && std::abs ((double) (salen.back().muestra - soloPrendidas (salen).back().muestra) / hz - 1.5) < 0.02, "Otro no se prueba bien");
         for (int vez = 0; vez < 30; ++vez)
         {
-            revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Dos"), "el kit sale de una libreria sin bateria");
+            revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Dos y otras."), "el kit sale de una libreria sin bateria");
             correr (o, 4, 512);
             revisar (quedo (o, 7) && o.sonidoDePista (7).libreria == "Voces" && quedo (o, 0) && o.sonidoDePista (0).libreria == "Dos", "Nuevos sonidos con Otro");
         }
         for (int i = 0; i < 7; ++i)
             o.cerrarPista (i, true);
         revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Voces"), "solo Otro abierta y no cambia");
+        correr (o, 4, 512);
         for (int i = 0; i < 7; ++i)
             o.cerrarPista (i, false);
+
+        // El bajo sale tambien de las que solo traen bajos, aunque la del kit tenga los suyos.
+        o.ponerInstrumento (7, Tipo::bajo);
+        o.elegirLibrerias ({ "Grande 1", "Tres" });
+        o.hacerLista();
+        o.yaAbrioLista();
+        enArchivo = leerLista (archivo);
+        std::map<bool, int> deTres;
+        for (int vez = 0; vez < 80; ++vez)
+        {
+            revisar (o.nuevosSonidos (azar).startsWith ("Sonidos nuevos de Grande 1"), "el kit sale de la libreria que solo trae bajos");
+            correr (o, 4, 512);
+            revisar (quedo (o, 7), "Nuevos sonidos con Bajo");
+            ++deTres[o.sonidoDePista (7).vieneEn ("Tres")];
+        }
+        revisar (deTres[true] > 20 && deTres[false] > 20, "el bajo sale de una sola libreria: " + juce::String (deTres[true]));
         o.setPlayHead (nullptr);
 
         o.ponerInstrumento (7, Tipo::ride);
@@ -1887,112 +2140,177 @@ void probarSonidos (const juce::File& carpeta)
     {
         OchoProcessor o;
         o.carpetaDeOmnisphere = omnisphere;
-        const std::unique_ptr<juce::AudioProcessorEditor> ventana (o.createEditor());
-        const auto boton = [&] (const juce::String& cual) { return dynamic_cast<juce::Button*> (buscarPorID (*ventana, cual)); };
-        auto *despues = boton ("despues1"), *antes = boton ("antes1"), *nuevos = (juce::Button*) buscarBoton (*ventana, "Nuevos sonidos");
-        revisar (despues != nullptr && antes != nullptr && nuevos != nullptr && boton ("dibujo8") != nullptr, "faltan botones de sonido");
-        if (despues == nullptr || antes == nullptr || nuevos == nullptr)
+        std::unique_ptr<juce::AudioProcessorEditor> ventana (o.createEditor());
+        const auto boton = [&ventana] (const juce::String& cual) { return dynamic_cast<juce::Button*> (buscarPorID (*ventana, cual)); };
+        const auto nuevos = [&ventana] { return buscarBoton (*ventana, "Nuevos sonidos"); };    // el de la ventana va antes que el del panel
+        revisar (boton ("despues1") != nullptr && boton ("antes1") != nullptr && boton ("mixer8") != nullptr && boton ("librerias") != nullptr
+                 && boton ("dibujo8") != nullptr && nuevos() != nullptr && buscarBoton (*ventana, "Todas") != nullptr, "faltan botones de sonido");
+        if (fallas > 0)
             return;
 
-        // Sin lista, el canal del Mixer y la flecha ensenan como hacerla.
-        revisar (boton ("mixer8") != nullptr && boton ("mixer8")->getButtonText() == "8" && boton ("mixer8")->getAlpha() < 1.0f, "falta el canal del Mixer");
-        boton ("mixer8")->onClick();
-        revisar (buscarBoton (*ventana, "Hacer la lista") != nullptr && buscarBoton (*ventana, "Hacer la lista")->getParentComponent()->isVisible(), "el Mixer sin lista no abre el panel");
-        buscarBoton (*buscarBoton (*ventana, "Hacer la lista")->getParentComponent(), "Cerrar")->onClick();
-        despues->onClick();
-        auto* hacer = buscarBoton (*ventana, "Hacer la lista");
-        revisar (hacer != nullptr && hacer->isShowing() == ventana->isShowing() && hacer->getParentComponent()->isVisible() && ! hacer->isEnabled(), "no abre el panel de librerias");
-        if (hacer == nullptr)
-            return;
+        const auto panel = [&ventana] { return buscarBoton (*ventana, "Todas")->getParentComponent(); };
+        const auto seVe = [&] (const juce::String& cual) { auto* b = buscarBoton (*panel(), cual); return panel()->isVisible() && b != nullptr && b->isVisible(); };
+        const auto picar = [&] (const juce::String& cual)
+        {
+            revisar (seVe (cual) && buscarBoton (*panel(), cual)->isEnabled(), "no se puede picar " + cual);
+            if (seVe (cual))
+                buscarBoton (*panel(), cual)->onClick();
+        };
+        const auto yaLaAbri = txt ("Ya la abr\xc3\xad"), noCambian = txt ("\xc2\xbfNo cambian los sonidos?");
+        const auto enLosPasos = [&] { return seVe (yaLaAbri) && ! seVe ("Listo"); };
+        const auto escogiendo = [&] { return seVe ("Listo") && ! seVe (yaLaAbri); };
+        const auto cerrado = [&] { return ! panel()->isVisible(); };
+        const auto otraVez = [&] { ventana.reset(); ventana.reset (o.createEditor()); };        // como hace FL
+        const auto retrato = [&] (const char* nombre) { guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile (nombre)); };
         const auto libreria = [&] (const juce::String& nombre) -> juce::TextButton*
         {
-            for (auto* hijo : hacer->getParentComponent()->getChildren())
+            for (auto* hijo : panel()->getChildren())
                 if (hijo->getName() == nombre)
                     return dynamic_cast<juce::TextButton*> (hijo);
+            revisar (false, "falta la libreria " + nombre);
             return nullptr;
         };
-        // Estan todas; las que no traen sus instrumentos dicen Otro y no se prenden solas.
-        for (const auto& nombre : sonidos::libreriasDe (o.catalogo()))
-            revisar (libreria (nombre) != nullptr, "falta la libreria " + nombre);
-        revisar (libreria ("Voces") != nullptr && libreria ("Voces")->getButtonText() == "Voces  Otro" && ! libreria ("Voces")->getClickingTogglesState()
-                 && libreria ("Uno")->getButtonText().startsWith ("Uno  4"), "no distingue las librerias sin bateria");
-        o.ponerInstrumento (7, Tipo::otro);
-        despues->onClick();
-        revisar (libreria ("Voces")->getButtonText() == "Voces  209" && libreria ("Voces")->getClickingTogglesState(), "con Otro no deja usar todas");
-        o.ponerInstrumento (7, Tipo::ride);
-        despues->onClick();
-        for (const auto* nombre : { "Uno", "Dos" })
-            libreria (nombre)->setToggleState (true, juce::sendNotificationSync);
-        revisar (hacer->isEnabled(), "no deja hacer la lista");
-        hacer->onClick();
-        revisar (o.listaDeSonidos()->librerias == juce::StringArray ({ "Dos", "Uno" }) && hacer->getButtonText() == txt ("Ya la abr\xc3\xad"), "el panel no hace la lista");
-        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("librerias.png"));
-
-        // Si lo cierra sin abrirla en Omnisphere, la flecha y el boton regresan a los pasos.
-        auto* panel = hacer->getParentComponent();
-        for (auto* otro : { despues, nuevos })
+        const auto pasa = [] (const std::function<bool()>& que)
         {
-            buscarBoton (*panel, "Cerrar")->onClick();
-            revisar (! panel->isVisible(), "el panel no se cierra");
-            otro->onClick();
-            revisar (panel->isVisible() && hacer->getButtonText() == txt ("Ya la abr\xc3\xad") && o.sonidoDePista (0).nombre.isEmpty(), "no regresa a los pasos");
-        }
-        juce::Thread::sleep (100);
-        juce::Timer::callPendingTimersSynchronously();
-        revisar (buscarBoton (*ventana, "Sonidos: falta abrir la lista") != nullptr, "el boton Sonidos no dice que falta abrir la lista");
-        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("falta-abrir.png"));
-        // FL cierra la ventana al ir a Omnisphere: al volver sigue en los pasos.
-        const auto enLosPasos = [&o]
-        {
-            const std::unique_ptr<juce::AudioProcessorEditor> otra (o.createEditor());
-            const auto* listo = buscarBoton (*otra, txt ("Ya la abr\xc3\xad"));
-            return listo != nullptr && listo->getParentComponent()->isVisible();
-        };
-        revisar (enLosPasos(), "al volver de Omnisphere no salen los pasos");
-
-        // Si dice que ya la abrio y no es cierto, no le cree; a la segunda si.
-        hacer->onClick();
-        revisar (panel->isVisible() && o.faltaAbrirLista(), "cree que ya abrio la lista sin que Omnisphere la leyera");
-        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("todavia-no.png"));
-        hacer->onClick();
-        revisar (! panel->isVisible() && ! o.faltaAbrirLista(), "Ya la abri no cierra el panel");
-        revisar (! enLosPasos(), "los pasos salen aunque ya la abrio");
-
-        // Cuando Omnisphere la lee, sigue solo: con la ventana abierta o al volver a abrirla.
-        const auto omnisphereLaLee = [&archivo] { archivo.setLastAccessTime (archivo.getLastModificationTime() + juce::RelativeTime (5.0)); };
-        const auto pasa = [] (const std::function<bool()>& listo)
-        {
-            for (int vez = 0; vez < 60 && ! listo(); ++vez)
+            for (int vez = 0; vez < 60 && ! que(); ++vez)
             {
                 juce::Thread::sleep (40);
                 juce::Timer::callPendingTimersSynchronously();
             }
-            return listo();
+            return que();
         };
-        o.hacerLista ({ "Uno" });
-        nuevos->onClick();
-        revisar (panel->isVisible() && o.faltaAbrirLista() && ! o.omnisphereLeyoLaLista(), "con otra lista no regresa a los pasos");
-        omnisphereLaLee();
-        revisar (o.omnisphereLeyoLaLista() && pasa ([&] { return ! o.faltaAbrirLista() && ! panel->isVisible(); }), "no nota que Omnisphere ya la abrio");
-        o.hacerLista ({ "Dos" });
-        omnisphereLaLee();
-        revisar (! enLosPasos() && ! o.faltaAbrirLista(), "al volver no nota que Omnisphere ya la abrio");
+        const auto elBotonDice = [&] (const juce::String& que) { return pasa ([&] { return boton ("librerias")->getButtonText() == que; }); };
+        const auto todasDe = [&o] (const juce::StringArray& cuales)
+        {
+            for (int i = 0; i < 8; ++i)
+                if (! cuales.contains (o.libreriaDe (o.sonidoDePista (i))))
+                    return false;
+            return true;
+        };
 
-        // Si la hace otra vez igual tambien revisa: es porque los sonidos no le cambiaban.
+        // Recien puesto abre en las librerias, sin ninguna escogida, hasta que escoja o las cierre.
+        revisar (escogiendo() && o.libreriasElegidas().isEmpty() && ! buscarBoton (*panel(), "Nuevos sonidos")->isEnabled(), "no abre vacio, en las librerias");
+        for (const auto& nombre : todas)
+            revisar (libreria (nombre) != nullptr && ! libreria (nombre)->getToggleState(), "abre con librerias ya escogidas");
+        if (fallas > 0)
+            return;
+        revisar (libreria ("Uno")->getButtonText() == "Uno  44" && libreria ("Dos")->getButtonText() == "Dos  28" && libreria ("Voces")->getButtonText() == "Voces"
+                 && libreria ("Uno")->getClickingTogglesState() && ! libreria ("Voces")->getClickingTogglesState() && ! libreria ("Tres")->getClickingTogglesState(),
+                 "no distingue las librerias sin bateria");
+        retrato ("librerias-vacio.png");
+        otraVez();
+        revisar (escogiendo(), "al volver a abrir la ventana ya no salen las librerias");
+        picar ("Listo");
+        revisar (cerrado() && ! o.estaVacio() && o.listaDeSonidos()->cuantos() == 0, "Listo no cierra las librerias");
+        otraVez();
+        revisar (cerrado() && boton ("librerias")->getButtonText() == txt ("Escoge tus librer\xc3\xad" "as"), "salen las librerias aunque ya las cerro");
+
+        // Sin librerias, las flechas, Nuevos sonidos y su boton las ensenan.
+        for (const auto* cual : { "despues1", "", "librerias" })
+        {
+            (*cual == 0 ? nuevos() : boton (cual))->onClick();
+            revisar (escogiendo() && ! o.faltaAbrirLista(), "sin librerias no las ensena");
+            boton ("librerias")->onClick();
+            revisar (cerrado(), "el boton de las librerias no las cierra");
+        }
+
+        // Escoger vale al momento.
+        boton ("librerias")->onClick();
+        picar ("Todas");
+        revisar (o.libreriasElegidas() == juce::StringArray { "Arpegios", "Dos", "Grande 1", "Grande 2", "Grande 3", "Grande 4", "Grande 5", "Uno" }, "Todas no escoge las que sirven");
+        picar ("Ninguna");
+        revisar (o.libreriasElegidas().isEmpty(), "Ninguna deja escogidas");
+        for (const auto* nombre : { "Uno", "Dos" })
+            libreria (nombre)->setToggleState (true, juce::sendNotificationSync);
+        revisar (o.libreriasElegidas() == juce::StringArray { "Dos", "Uno" }, "no escoge las librerias");
+        retrato ("librerias.png");
+
+        // Nuevos sonidos en un Omnisphere que todavia no abre la lista: ensena los pasos.
+        picar ("Nuevos sonidos");
+        revisar (enLosPasos() && o.faltaAbrirLista() && o.listaDeSonidos()->cuantos() == 245 && o.sonidoDePista (0).nombre.isEmpty(), "no ensena los pasos");
+        revisar (elBotonDice ("Falta un paso en Omnisphere"), "el boton de librerias no dice que falta un paso");
+        retrato ("pasos.png");
+        otraVez();      // FL cierra la ventana al ir a Omnisphere
+        revisar (enLosPasos(), "al volver de Omnisphere no salen los pasos");
+        for (const auto* cual : { "despues1", "mixer8", "" })
+        {
+            picar ("Ahora no");
+            revisar (cerrado() && o.faltaAbrirLista(), "Ahora no no cierra los pasos");
+            (*cual == 0 ? nuevos() : boton (cual))->onClick();
+            revisar (enLosPasos() && o.sonidoDePista (0).nombre.isEmpty(), "no regresa a los pasos");
+        }
+
+        // Si dice que ya la abrio y no es cierto, no le cree; a la segunda si, y pone los sonidos que pidio.
+        picar (yaLaAbri);
+        revisar (enLosPasos() && o.faltaAbrirLista(), "cree que ya abrio la lista sin que Omnisphere la leyera");
+        retrato ("todavia-no.png");
+        picar (yaLaAbri);
+        revisar (cerrado() && ! o.faltaAbrirLista(), "Ya la abri no cierra los pasos");
+        revisar (todasDe ({ "Dos", "Uno" }), "al abrir la lista no pone los sonidos que habia pedido");
+        otraVez();
+        revisar (cerrado(), "los pasos salen aunque ya la abrio");
+
+        // Desde ahi, otras librerias son dos clics: sin pasos.
+        boton ("librerias")->onClick();
+        libreria ("Dos")->setToggleState (false, juce::sendNotificationSync);
+        picar ("Nuevos sonidos");
+        revisar (cerrado() && ! o.faltaAbrirLista() && todasDe ({ "Uno" }), "cambiar de librerias pide pasos o no se respeta");
+        revisar (elBotonDice (txt ("Librer\xc3\xad" "a: Uno")), "el boton no dice la libreria");
+        nuevos()->onClick();
+        revisar (cerrado() && todasDe ({ "Uno" }), "Nuevos sonidos se sale de la libreria");
+
+        // Con otro instrumento va la lista otra vez. Cuando Omnisphere la lee, sigue solo: con la
+        // ventana abierta o al volver a abrirla.
+        const auto omnisphereLaLee = [&archivo] { archivo.setLastAccessTime (archivo.getLastModificationTime() + juce::RelativeTime (5.0)); };
         o.ponerInstrumento (7, Tipo::bajo);
-        o.hacerLista ({ "Dos" });
-        o.yaAbrioLista();
+        o.elegirLibrerias ({ "Tres", "Uno" });
         boton ("despues8")->onClick();
-        revisar (panel->isVisible() && hacer->getButtonText() == "Hacer la lista", "sin bajos en la lista no abre el panel");
-        hacer->onClick();
-        hacer->onClick();
-        revisar (panel->isVisible() && ! o.faltaAbrirLista(), "con la misma lista no revisa si ya la abrio");
+        revisar (enLosPasos() && o.faltaAbrirLista() && ! o.omnisphereLeyoLaLista(), "con otro instrumento no ensena los pasos");
         omnisphereLaLee();
-        revisar (pasa ([&] { return ! panel->isVisible(); }), "con la misma lista no nota que ya la abrio");
+        revisar (o.omnisphereLeyoLaLista() && pasa ([&] { return ! o.faltaAbrirLista() && cerrado(); }), "no nota que Omnisphere ya la abrio");
+        boton ("despues8")->onClick();
+        revisar (cerrado() && o.sonidoDePista (7).corto() == "Ocho 1", "la flecha no da el bajo");
+        boton ("librerias")->onClick();
+        revisar (libreria ("Tres")->getButtonText() == "Tres  6" && libreria ("Tres")->getToggleState(), "no cuenta los bajos");
+        retrato ("librerias-bajo.png");
+        o.ponerInstrumento (7, Tipo::ride);
+        boton ("despues8")->onClick();
+        omnisphereLaLee();
+        otraVez();
+        revisar (cerrado() && ! o.faltaAbrirLista() && o.tieneSonidos (7), "al volver no nota que Omnisphere ya la abrio");
+
+        // Ahora no: se queda con la que Omnisphere ya trae, y las demas pistas siguen cambiando.
+        const auto laQueTrae = o.listaDeSonidos()->texto();
+        o.ponerInstrumento (7, Tipo::shaker);
+        o.elegirLibrerias ({ "Dos" });
+        boton ("despues8")->onClick();
+        revisar (enLosPasos() && o.faltaAbrirLista() && o.listaDeSonidos()->texto() != laQueTrae, "con Shaker no ensena los pasos");
+        picar ("Ahora no");
+        revisar (cerrado() && ! o.faltaAbrirLista() && o.listaDeSonidos()->texto() == laQueTrae, "Ahora no pierde la lista de antes");
+        const auto kick = o.sonidoDePista (0).nombre;
+        boton ("despues1")->onClick();
+        revisar (cerrado() && o.sonidoDePista (0).nombre != kick, "tras Ahora no las flechas ya no sirven");
         o.ponerInstrumento (7, Tipo::ride);
 
-        o.hacerLista ({ "Dos", "Uno" });
-        nuevos->onClick();
+        // Si los sonidos no cambian, los pasos con la misma lista: tambien nota cuando la abre.
+        boton ("librerias")->onClick();
+        picar (noCambian);
+        revisar (enLosPasos() && ! o.faltaAbrirLista(), "con la misma lista no ensena los pasos");
+        picar (yaLaAbri);
+        revisar (enLosPasos(), "con la misma lista no revisa si ya la abrio");
+        omnisphereLaLee();
+        revisar (pasa (cerrado), "con la misma lista no nota que ya la abrio");
+
+        // Las que no traen sus instrumentos, con una pista de Otro.
+        o.ponerInstrumento (7, Tipo::otro);
+        boton ("librerias")->onClick();
+        revisar (libreria ("Voces")->getClickingTogglesState(), "con Otro no deja usar todas");
+        libreria ("Voces")->setToggleState (true, juce::sendNotificationSync);
+        revisar (o.libreriasElegidas() == juce::StringArray { "Dos", "Voces" }, "no escoge la libreria para Otro");
+        retrato ("agregar.png");
+        picar ("Agregar");
+        revisar (enLosPasos() && o.listaDeSonidos()->deOtro == juce::StringArray { "Dos", "Voces" } && o.loQueFalta().isEmpty(), "Agregar no hace la lista");
+
         juce::MemoryBlock estado;
         o.getStateInformation (estado);
         OchoProcessor copia, vecino;
@@ -2004,37 +2322,71 @@ void probarSonidos (const juce::File& carpeta)
         // Otro proyecto pone la suya en el mismo archivo: no cuenta, y al ensenar los pasos regresa la propia.
         const auto propia = archivo.loadFileAsString();
         juce::Thread::sleep (20);
-        vecino.hacerLista ({ "Uno" });
+        vecino.hacerLista();
         const auto ajena = archivo.loadFileAsString();
         omnisphereLaLee();
         revisar (ajena != propia && ! o.omnisphereLeyoLaLista() && vecino.omnisphereLeyoLaLista(), "confunde su lista con la de otro proyecto");
-        buscarBoton (*panel, "Cerrar")->onClick();
-        nuevos->onClick();
-        revisar (panel->isVisible() && archivo.loadFileAsString() == propia && ! o.omnisphereLeyoLaLista(), "ensena los pasos con la lista de otro proyecto");
+        boton ("librerias")->onClick();
+        nuevos()->onClick();
+        revisar (enLosPasos() && archivo.loadFileAsString() == propia && ! o.omnisphereLeyoLaLista(), "ensena los pasos con la lista de otro proyecto");
         o.yaAbrioLista();
-        buscarBoton (*panel, "Cerrar")->onClick();
+        otraVez();
+        o.ponerInstrumento (7, Tipo::ride);
+        auto *despues = boton ("despues1"), *antes = boton ("antes1");
         despues->onClick();
         const auto uno = o.sonidoDePista (0).nombre;
         const auto numeroDe = [&boton] (int pista) { return boton ("mixer" + juce::String (pista + 1)); };
         o.mandarAlMixer (4, 3);
         o.ponerCanalDeOmnisphere (20);
-        juce::Thread::sleep (100);
-        juce::Timer::callPendingTimersSynchronously();
-        revisar (numeroDe (0)->getButtonText() == "20" && numeroDe (4)->getButtonText() == "23" && juce::exactlyEqual (numeroDe (4)->getAlpha(), 1.0f), "la ventana dice otro canal del Mixer");
+        revisar (pasa ([&] { return numeroDe (0)->getButtonText() == "20" && numeroDe (4)->getButtonText() == "23" && juce::exactlyEqual (numeroDe (4)->getAlpha(), 1.0f); }),
+                 "la ventana dice otro canal del Mixer");
         o.ponerCanalDeOmnisphere (1);
         o.repartirEnElMixer();
         despues->onClick();
         antes->onClick();
         revisar (uno.isNotEmpty() && o.sonidoDePista (0).nombre == uno, "las flechas de la ventana");
-        nuevos->onClick();
+        nuevos()->onClick();
         revisar (o.sonidoDePista (6).nombre.isNotEmpty(), "el boton Nuevos sonidos");
         o.ponerInstrumento (5, Tipo::shaker);
         o.ponerInstrumento (6, Tipo::percusion);
         o.ponerInstrumento (7, Tipo::bajo);
-        o.hacerLista ({ "Dos", "Tres" });
+        o.elegirLibrerias ({ "Dos", "Tres" });
+        o.hacerLista();
         o.yaAbrioLista();
         o.nuevosSonidos (azar);
         foto (o, carpeta.getChildFile ("sonidos.png"));
+
+        // Desde la plantilla: Omnisphere ya trae la lista, asi que escoger y Nuevos sonidos es todo.
+        OchoProcessor plantilla;
+        plantilla.carpetaDeOmnisphere = omnisphere;
+        plantilla.hacerLista();
+        plantilla.yaAbrioLista();
+        plantilla.getStateInformation (estado);
+        o.setStateInformation (estado.getData(), (int) estado.getSize());
+        otraVez();
+        revisar (escogiendo() && o.libreriasElegidas().isEmpty() && ! seVe (noCambian) && o.sonidoDePista (0).nombre.isEmpty(), "la plantilla no abre vacia");
+        libreria ("Uno")->setToggleState (true, juce::sendNotificationSync);
+        revisar (seVe (noCambian), "con la lista abierta no deja ver los pasos");
+        picar ("Nuevos sonidos");
+        revisar (cerrado() && ! o.faltaAbrirLista() && todasDe ({ "Uno" }), "desde la plantilla pide pasos");
+
+        // Una libreria que instalo despues de guardar la rola: sale, y para usarla van los pasos.
+        omnisphere.getChildFile ("Settings Library/Patches/Factory/Zeta.db")
+                  .replaceWithText ("<FileSystem>\n<DIR name=\"Drums + Perc\">\n<DIR name=\"Kicks\">\n<FILE name=\"Kick Nuevo.prt_omn\" offset=\"12\" size=\"34\"/>\n</DIR>\n</DIR>\n</FileSystem>\n");
+        ventana.reset();
+        OchoProcessor luego;
+        luego.carpetaDeOmnisphere = omnisphere;
+        luego.setStateInformation (estado.getData(), (int) estado.getSize());
+        ventana.reset (luego.createEditor());
+        if (auto* zeta = libreria ("Zeta"))
+        {
+            revisar (zeta->getButtonText() == "Zeta  1", "no cuenta la libreria nueva");
+            zeta->setToggleState (true, juce::sendNotificationSync);
+            revisar (luego.loQueFalta() == juce::StringArray { "Zeta" } && seVe ("Agregar"), "no dice que falta la libreria nueva");
+            picar ("Nuevos sonidos");
+            revisar (enLosPasos() && luego.faltaAbrirLista() && luego.listaDeSonidos()->cuantos() == 246 && luego.loQueFalta().isEmpty(), "no agrega la libreria nueva");
+        }
+        ventana.reset();
     }
 
     omnisphere.deleteRecursively();

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using motor::numPistas;
 
@@ -16,7 +17,7 @@ constexpr int primerPad = 36;           // los del Akai MPK Mini 3, como viene d
 constexpr double negrasPorCompas = motor::pasosPorCompas * motor::negrasPorPaso;
 constexpr int notaOriginal = 60, notaDeBajo = 36;       // C5 y C3 en FL
 constexpr int largoDeOrden = 1000;      // muestras
-constexpr auto abreLaLista = "Primero abre tu lista nueva en Omnisphere. Los pasos están en Sonidos.";
+constexpr auto abreLaLista = "Primero abre tu lista en Omnisphere. Los pasos están en Librerías.";
 constexpr double esperaDePrueba = 0.35, largoDePrueba = 0.4;    // segundos; Omnisphere tarda 0.1 en cambiar
 constexpr double largoDePruebaDeOtro = 1.5;     // un pad o una voz tarda en entrar
 
@@ -152,6 +153,12 @@ void OchoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 
     const int muestras = buffer.getNumSamples();
     mandarOrdenes (midi, muestras);
+    tocarBloque (midi, muestras);
+    prenderOrdenes (midi);
+}
+
+void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
+{
     auto* cabezal = getPlayHead();
     const auto lugar = cabezal != nullptr ? cabezal->getPosition()
                                           : juce::Optional<juce::AudioPlayHead::PositionInfo>();
@@ -407,6 +414,7 @@ void OchoProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce
     mandarOrdenes (midi, buffer.getNumSamples());
     detener (midi);
     callarPruebas (midi);
+    prenderOrdenes (midi);
 }
 
 // También van con FL en Stop, para ir probando sonidos. La nota se apaga en otro
@@ -437,8 +445,7 @@ void OchoProcessor::mandarOrdenes (juce::MidiBuffer& midi, int muestras)
             if (pruebas[i].suena)
                 midi.addEvent (juce::MidiMessage::noteOff ((int) i + 1, pruebas[i].nota), 0);
 
-            orden = { ordenes[i].exchange (-1), largoDeOrden };
-            midi.addEvent (juce::MidiMessage::noteOn (orden.canal(), orden.lugar % 128, 1.0f), 0);
+            orden = { ordenes[i].exchange (-1), largoDeOrden, true };
             pruebas[i] = {};
 
             if (pedirPrueba[i].exchange (false))
@@ -447,6 +454,15 @@ void OchoProcessor::mandarOrdenes (juce::MidiBuffer& midi, int muestras)
 
         orden.faltan -= juce::jmin (orden.faltan, muestras);
     }
+}
+
+// Al final del bloque, cuando ya se escribió todo lo que se apaga en esa muestra: Omnisphere no
+// ve el canal al apagar y, si después de la orden se apaga otra nota con su número, la pierde.
+void OchoProcessor::prenderOrdenes (juce::MidiBuffer& midi)
+{
+    for (auto& orden : mandadas)
+        if (std::exchange (orden.porPrender, false))
+            midi.addEvent (juce::MidiMessage::noteOn (orden.canal(), orden.lugar % 128, 1.0f), 0);
 }
 
 // Con FL en Stop se oyen los pads y el sonido recién puesto.
@@ -832,20 +848,38 @@ std::shared_ptr<const sonidos::Lista> OchoProcessor::listaDeSonidos() const
     return listaActual;
 }
 
-juce::String OchoProcessor::libreriaElegida() const
+juce::StringArray OchoProcessor::libreriasElegidas() const
 {
     const juce::ScopedLock candado (candadoNombres);
-    return libreriaActiva;
+    return elegidas;
 }
 
-void OchoProcessor::elegirLibreria (const juce::String& cual)
+void OchoProcessor::elegirLibrerias (const juce::StringArray& cuales)
 {
     {
         const juce::ScopedLock candado (candadoNombres);
-        libreriaActiva = cual;
+        elegidas = cuales;
     }
 
     avisarCambio();
+}
+
+juce::String OchoProcessor::libreriaDe (const sonidos::Sonido& sonido) const
+{
+    const auto cuales = libreriasElegidas();
+
+    if (! cuales.contains (sonido.libreria))
+        for (const auto& cual : cuales)
+            if (sonido.vieneEn (cual))
+                return cual;
+
+    return sonido.libreria;
+}
+
+void OchoProcessor::dejarDeEstrenar()
+{
+    if (estrenando.exchange (false))
+        avisarCambio();
 }
 
 sonidos::Sonido OchoProcessor::sonidoDePista (int pista) const
@@ -866,6 +900,57 @@ bool OchoProcessor::tieneSonidos (int pista) const
 {
     const auto actual = listaDeSonidos();
     return actual->tipos[(size_t) pista] == tipoDePista (pista) && ! actual->pistas[(size_t) pista].empty();
+}
+
+bool OchoProcessor::haySonidos (int pista) const
+{
+    return ! candidatos (*listaDeSonidos(), pista).empty();
+}
+
+juce::StringArray OchoProcessor::loQueFalta (int pista) const
+{
+    const auto actual = listaDeSonidos();
+    const auto tipo = tipoDePista (pista);
+
+    if (actual->cuantos() == 0 || actual->tipos[(size_t) pista] != tipo)
+        return { nombresDeTipos()[(int) tipo] };
+
+    juce::StringArray librerias;
+
+    for (const auto& cual : libreriasElegidas())
+        if (! actual->trae (pista, cual))
+            librerias.add (actual->librerias.contains (cual) ? cual + " (Otro)" : cual);
+
+    return librerias;
+}
+
+juce::StringArray OchoProcessor::loQueFalta() const
+{
+    juce::StringArray todo;
+
+    for (int i = 0; i < numPistas; ++i)
+        for (const auto& falta : loQueFalta (i))
+            todo.addIfNotAlreadyThere (falta);
+
+    return todo;
+}
+
+bool OchoProcessor::faltanLosPasos() const
+{
+    bool faltan = false;
+
+    for (int i = 0; i < numPistas; ++i)
+    {
+        if (pistaCerrada (i))
+            continue;
+
+        if (! porAbrir && haySonidos (i))
+            return false;
+
+        faltan = faltan || porAbrir || ! loQueFalta (i).isEmpty();
+    }
+
+    return faltan;
 }
 
 bool OchoProcessor::escribirLista (const sonidos::Lista& cual)
@@ -892,29 +977,40 @@ void OchoProcessor::reponerLista()
         escribirLista (*listaDeSonidos());
 }
 
-juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
+juce::String OchoProcessor::hacerLista()
 {
-    const auto anterior = listaDeSonidos();
-    const auto nueva = std::make_shared<const sonidos::Lista> (sonidos::armarLista (catalogo(), librerias, tiposDePistas(), *anterior));
+    if (porAbrir && omnisphereLeyoLaLista())
+        yaAbrioLista();
 
-    if (nueva->cuantos() == 0)
-        return librerias.isEmpty() ? txt ("Escoge al menos una librería.")
-                                   : txt ("No traen nada para tus instrumentos. Ponle Otro a una pista: clic en su dibujo.");
+    const auto actual = listaDeSonidos();
+    std::shared_ptr<const sonidos::Lista> abierta;      // la que Omnisphere trae, si se sabe
+
+    {
+        const juce::ScopedLock candado (candadoNombres);
+        abierta = porAbrir ? listaDeAntes : listaActual;
+    }
+
+    const auto nueva = std::make_shared<const sonidos::Lista> (sonidos::armarLista (catalogo(), libreriasElegidas(), tiposDePistas(),
+                                                                                    abierta != nullptr ? *abierta : *actual));
+
+    if (catalogo().empty())
+        return txt ("No aparecen las librerías de Omnisphere en ") + carpetaDeOmnisphere.getFullPathName();
+
+    if (nueva->cuantos() == 0)      // todas sus pistas son de Otro
+        return txt ("Escoge al menos una librería.");
 
     if (! escribirLista (*nueva))
         return txt ("No se pudo guardar la lista en ") + sonidos::archivoDeLista (carpetaDeOmnisphere).getParentDirectory().getFullPathName();
 
+    const bool distinta = abierta == nullptr || nueva->texto() != abierta->texto();
+
     {
         const juce::ScopedLock candado (candadoNombres);
+        listaDeAntes = distinta ? abierta : nullptr;
         listaActual = nueva;
-
-        if (! librerias.contains (libreriaActiva))
-            libreriaActiva.clear();
     }
 
-    if (nueva->texto() != anterior->texto())
-        porAbrir = true;
-
+    porAbrir = distinta;
     avisarCambio();
     return {};
 }
@@ -922,9 +1018,32 @@ juce::String OchoProcessor::hacerLista (const juce::StringArray& librerias)
 // Un Omnisphere nuevo saca todo por OUT A: aquí se entera de por dónde va cada pista.
 void OchoProcessor::yaAbrioLista()
 {
+    {
+        const juce::ScopedLock candado (candadoNombres);
+        listaDeAntes = nullptr;
+    }
+
     porAbrir = false;
     pedirSalidas = true;
     avisarCambio();
+}
+
+bool OchoProcessor::dejarLaDeAntes()
+{
+    ponerAlAbrir = false;
+
+    {
+        const juce::ScopedLock candado (candadoNombres);
+
+        if (! porAbrir || listaDeAntes == nullptr || listaDeAntes->cuantos() == 0)
+            return false;
+
+        listaActual = std::exchange (listaDeAntes, nullptr);
+    }
+
+    porAbrir = false;
+    avisarCambio();
+    return true;
 }
 
 juce::String OchoProcessor::mandarAlMixer (int pista, int salida)
@@ -965,16 +1084,16 @@ void OchoProcessor::ponerCanalDeOmnisphere (int canal)
     avisarCambio();
 }
 
-// Los de su instrumento que están en la lista, de la librería escogida.
+// Los de su instrumento que están en la lista, de las librerías escogidas.
 std::vector<int> OchoProcessor::candidatos (const sonidos::Lista& actual, int pista) const
 {
     std::vector<int> indices;
-    const auto elegida = libreriaElegida();
+    const auto cuales = libreriasElegidas();
     const auto& suyos = actual.pistas[(size_t) pista];
 
     if (tieneSonidos (pista))
         for (size_t n = 0; n < suyos.size(); ++n)
-            if (elegida.isEmpty() || suyos[n].libreria == elegida)
+            if (std::any_of (cuales.begin(), cuales.end(), [&] (const auto& cual) { return suyos[n].vieneEn (cual); }))
                 indices.push_back ((int) n);
 
     return indices;
@@ -1010,7 +1129,7 @@ juce::String OchoProcessor::escogerSonido (int pista, int indice)
 
     const auto& sonido = suyos[(size_t) indice];
     const auto lugar = std::find (indices.begin(), indices.end(), indice);
-    auto mensaje = nombreDePista (pista) + ": " + sonido.corto() + ", " + sonido.libreria;
+    auto mensaje = nombreDePista (pista) + ": " + sonido.corto() + ", " + libreriaDe (sonido);
 
     if (lugar != indices.end())
         mensaje += " (" + juce::String ((int) (lugar - indices.begin()) + 1) + " de " + juce::String ((int) indices.size()) + ")";
@@ -1024,13 +1143,10 @@ juce::String OchoProcessor::cambiarSonido (int pista, int saltos)
     const auto indices = candidatos (*actual, pista);
 
     if (indices.empty())
-        return libreriaElegida() + txt (" no trae ") + nombreDePista (pista) + txt (". Escoge otra librería en Sonidos.");
+        return txt ("Tus librerías no traen ") + nombreDePista (pista) + txt (". Escoge otra en Librerías.");
 
     // El puesto puede ser de otra librería: sigue el más cercano en la lista.
-    const auto& suyos = actual->pistas[(size_t) pista];
-    const auto puesto = sonidoDePista (pista);
-    const auto donde = std::find_if (suyos.begin(), suyos.end(), [&puesto] (const auto& s) { return s.es (puesto); });
-    const int ahora = donde == suyos.end() ? -1 : (int) (donde - suyos.begin());
+    const int ahora = actual->buscar (pista, sonidoDePista (pista));
 
     if (saltos > 0)
     {
@@ -1042,8 +1158,8 @@ juce::String OchoProcessor::cambiarSonido (int pista, int saltos)
     return escogerSonido (pista, sigue == indices.begin() ? indices.back() : *std::prev (sigue));
 }
 
-// Con varias librerías, cada clic saca el kit de una sola para que combine; lo que
-// ella no trae sale de las demás.
+// Cada clic saca el kit de una sola de las librerías escogidas, para que combine; lo que ella
+// no trae sale de las demás.
 juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
 {
     if (cuantasCerradas() == numPistas)
@@ -1053,9 +1169,10 @@ juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
         return txt (abreLaLista);
 
     const auto actual = listaDeSonidos();
+    const auto cuales = libreriasElegidas();
     std::array<std::vector<int>, motor::numPistas> opciones;
-    juce::StringArray votos, iguales;       // una librería por cada pista que puede cambiar
-    juce::StringArray acompanan;            // las de Otro o Bajo votan solo si no hay de batería
+    std::array<juce::StringArray, motor::numPistas> suyas;      // las librerías que tienen algo para cada una
+    juce::StringArray votos, acompanan, iguales;                // una por cada pista que puede cambiar
     bool regresan = true;
 
     for (int i = 0; i < numPistas; ++i)
@@ -1064,32 +1181,36 @@ juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
             continue;
 
         const auto puesto = sonidoDePista (i);
-        juce::StringArray suyas;
 
         for (const int n : candidatos (*actual, i))
         {
             const auto& sonido = actual->pistas[(size_t) i][(size_t) n];
 
-            if (! sonido.suenaIgual (puesto))
-            {
-                opciones[(size_t) i].push_back (n);
-                suyas.addIfNotAlreadyThere (sonido.libreria);
-            }
+            if (sonido.suenaIgual (puesto))
+                continue;
+
+            opciones[(size_t) i].push_back (n);
+
+            for (const auto& cual : cuales)
+                if (sonido.vieneEn (cual))
+                    suyas[(size_t) i].addIfNotAlreadyThere (cual);
         }
 
-        (sinGenero (tipoDePista (i)) ? acompanan : votos).addArray (suyas);
+        (sinGenero (tipoDePista (i)) ? acompanan : votos).addArray (suyas[(size_t) i]);
 
-        if (suyas.isEmpty())
+        if (opciones[(size_t) i].empty())
             iguales.add (nombreDePista (i));
         else
             regresan = regresan && puesto.nombre.isNotEmpty();
     }
 
+    const auto conBateria = votos;
+
     if (votos.isEmpty())
         votos = acompanan;
 
     if (votos.isEmpty())
-        return txt ("No hay otros sonidos para las pistas sin candado. Escoge otra librería en Sonidos.");
+        return txt ("No hay otros sonidos para las pistas sin candado. Escoge otra librería en Librerías.");
 
     auto anterior = tomarFoto();
     anterior.soloSonidos = true;
@@ -1099,16 +1220,32 @@ juce::String OchoProcessor::nuevosSonidos (juce::Random& azar)
     for (int i = 0; i < numPistas; ++i)
     {
         const auto& todas = opciones[(size_t) i];
-        std::vector<int> deElla;
-
-        for (const int n : todas)
-            if (actual->pistas[(size_t) i][(size_t) n].libreria == libreria)
-                deElla.push_back (n);
 
         if (todas.empty())
             continue;
 
-        deOtras = deOtras || deElla.empty();
+        // El bajo y los demás que no son del kit salen también de las librerías que no traen
+        // batería: si no, escogerlas no serviría de nada.
+        auto cual = libreria;
+
+        if (sinGenero (tipoDePista (i)))
+        {
+            juce::StringArray pueden;
+            for (const auto& suya : suyas[(size_t) i])
+                if (suya == libreria || ! conBateria.contains (suya))
+                    pueden.add (suya);
+
+            if (! pueden.isEmpty())
+                cual = pueden[azar.nextInt (pueden.size())];
+        }
+
+        std::vector<int> deElla;
+
+        for (const int n : todas)
+            if (actual->pistas[(size_t) i][(size_t) n].vieneEn (cual))
+                deElla.push_back (n);
+
+        deOtras = deOtras || deElla.empty() || cual != libreria;
         const auto& donde = deElla.empty() ? todas : deElla;
         mandarSonido (*actual, i, donde[(size_t) azar.nextInt ((int) donde.size())], false);
     }
@@ -1138,11 +1275,8 @@ juce::String OchoProcessor::regresarSonidos (const Foto& anterior)
         if (anterior.sonidos[n].es (sonidoDePista (i)))
             continue;
 
-        const auto& suyos = actual->pistas[n];
-        const auto donde = std::find_if (suyos.begin(), suyos.end(), [&] (const auto& s) { return s.es (anterior.sonidos[n]); });
-
-        if (tieneSonidos (i) && donde != suyos.end())
-            mandarSonido (*actual, i, (int) (donde - suyos.begin()), false);
+        if (const int donde = actual->buscar (i, anterior.sonidos[n]); tieneSonidos (i) && donde >= 0)
+            mandarSonido (*actual, i, donde, false);
         else
             perdidos.add (nombreDePista (i));
     }
@@ -2040,11 +2174,13 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
         raiz.appendChild (pista, nullptr);
     }
 
+    raiz.setProperty ("elegidas", libreriasElegidas().joinIntoString ("|"), nullptr);
+    raiz.setProperty ("estrenar", estaVacio(), nullptr);
+
     // La lista va completa: debe ser igual a la que Omnisphere guarda en el proyecto.
     if (const auto actual = listaDeSonidos(); actual->cuantos() > 0)
     {
         raiz.appendChild (actual->guardar(), nullptr);
-        raiz.setProperty ("libreria", libreriaElegida(), nullptr);
         raiz.setProperty ("porAbrir", porAbrir.load(), nullptr);
         raiz.setProperty ("listaEscrita", listaEscrita.load(), nullptr);
     }
@@ -2092,6 +2228,8 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     seguido = -1;
     grabando = false;
+    ponerAlAbrir = false;
+    estrenando = (bool) raiz["estrenar"];       // un proyecto de antes no lo trae: ya está empezado
     porAbrir = (bool) raiz["porAbrir"];
     listaEscrita = (juce::int64) raiz["listaEscrita"];
     pedirSalidas = false;       // Omnisphere ya las trae en el proyecto
@@ -2099,12 +2237,17 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     generoElegido = nombresDeGeneros().indexOf (raiz["genero"].toString());
 
+    // Los proyectos de antes no traen lista, o la traen nada más de sus librerías: ahí el filtro
+    // era una sola, o ninguna para usar todas.
+    const auto guardada = std::make_shared<const sonidos::Lista> (sonidos::Lista::abrir (raiz.getChildWithName ("Lista")));
+
     {
-        // Los proyectos de antes no traen lista.
-        const auto guardada = std::make_shared<const sonidos::Lista> (sonidos::Lista::abrir (raiz.getChildWithName ("Lista")));
+        const auto deAntes = raiz["libreria"].toString();
         const juce::ScopedLock candado (candadoNombres);
         listaActual = guardada;
-        libreriaActiva = guardada->librerias.contains (raiz["libreria"].toString()) ? raiz["libreria"].toString() : juce::String();
+        listaDeAntes = nullptr;
+        elegidas = raiz.hasProperty ("elegidas") ? juce::StringArray::fromTokens (raiz["elegidas"].toString(), "|", {})
+                 : guardada->librerias.contains (deAntes) ? juce::StringArray (deAntes) : guardada->librerias;
     }
 
     int numPista = 0, numPatron = 0;
@@ -2125,6 +2268,10 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             puestos[i] = {};
             puestos[i].nombre = hijo["sonido"].toString();
             puestos[i].libreria = hijo["libreria"].toString();
+
+            // La lista sabe en qué otras librerías viene.
+            if (const int n = guardada->buscar ((int) i, puestos[i]); n >= 0 && guardada->pistas[i][(size_t) n].es (puestos[i]))
+                puestos[i] = guardada->pistas[i][(size_t) n];
         }
         else if (hijo.hasType ("Patron") && numPatron < numPatrones)
         {

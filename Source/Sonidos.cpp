@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <map>
 #include <string_view>
 
 using motor::Tipo;
@@ -234,57 +235,80 @@ Catalogo leerLibreria (const juce::File& archivo)
     return suyos;
 }
 
-// Si no caben todos, ceden los grupos que traen más, sacando sonidos parejo.
-template <typename Grupos>
-void recortar (Grupos& grupos, int caben)
+// Los de un instrumento, cada nombre una vez: de los que vienen en varias librerías queda el
+// de la primera, porque solo cambian de volumen o ajustes.
+std::vector<Sonido> distintos (const Catalogo& catalogo, Tipo tipo, const juce::StringArray& librerias)
 {
-    const auto suman = [&grupos] (int tope)
+    std::vector<Sonido> todos;
+    std::map<juce::String, size_t> donde;
+
+    for (const auto& s : catalogo)
     {
-        int n = 0;
-        for (const auto& grupo : grupos)
-            n += juce::jmin (tope, (int) grupo.size());
-        return n;
-    };
+        if (s.tipo != tipo || ! librerias.contains (s.libreria))
+            continue;
 
-    int tope = caben;
-    while (suman (tope) > caben)
-        --tope;
+        const auto [lugar, esNuevo] = donde.try_emplace (s.corto().trim(), todos.size());
 
-    for (auto& grupo : grupos)
-        if ((int) grupo.size() > tope)
-        {
-            std::vector<Sonido> menos;
-            for (int n = 0; n < tope; ++n)
-                menos.push_back (grupo[(size_t) n * grupo.size() / (size_t) tope]);
-            grupo = std::move (menos);
-        }
+        if (esNuevo)
+            todos.push_back (s);
+        else if (auto& primero = todos[lugar->second]; ! primero.vieneEn (s.libreria))
+            primero.tambien.add (s.libreria);
+    }
+
+    return todos;
 }
 
-// Lo que las librerías traen para cada pista. El tope por librería solo lo alcanzan
-// los bajos y Otro.
-void juntar (Lista& lista, const Catalogo& catalogo, int tope)
+// Si no caben todos, uno de cada librería por vuelta, para que ninguna se quede sin lugares.
+// Primero los bajos que más golpean; de lo demás, salteados para que haya de todo y, en Otro,
+// de un grupo distinto cada vez.
+void recortar (std::vector<Sonido>& pista, const juce::StringArray& librerias, int caben)
 {
-    for (size_t i = 0; i < lista.tipos.size(); ++i)
+    std::vector<juce::int64> turno;
+    for (const auto& s : pista)
+        turno.push_back (s.tipo == Tipo::bajo ? s.orden : s.corto().hashCode64());
+
+    std::vector<std::vector<size_t>> filas;
+
+    for (const auto& libreria : librerias)
     {
-        const bool esOtro = lista.tipos[i] == Tipo::otro;
-        lista.pistas[i].clear();
+        std::map<int, std::vector<size_t>> grupos;
+        size_t mayor = 0;
 
-        for (const auto& libreria : lista.librerias)
+        for (size_t n = 0; n < pista.size(); ++n)
+            if (pista[n].vieneEn (libreria))
+                grupos[pista[n].tipo == Tipo::otro ? pista[n].orden : 0].push_back (n);
+
+        for (auto& [grupo, suyos] : grupos)
         {
-            // En Otro, que no se lleve los lugares un solo grupo: salen parejo de todos.
-            std::vector<std::vector<Sonido>> grupos (esOtro ? (size_t) gruposDeOtro().size() : 1);
-            int n = 0;
-
-            for (const auto& s : catalogo)
-                if (s.tipo == lista.tipos[i] && s.libreria == libreria && (esOtro || n++ < tope))
-                    grupos[esOtro ? (size_t) s.orden : 0].push_back (s);
-
-            recortar (grupos, tope);
-
-            for (const auto& grupo : grupos)
-                lista.pistas[i].insert (lista.pistas[i].end(), grupo.begin(), grupo.end());
+            std::stable_sort (suyos.begin(), suyos.end(), [&turno] (size_t a, size_t b) { return turno[a] < turno[b]; });
+            mayor = juce::jmax (mayor, suyos.size());
         }
+
+        auto& fila = filas.emplace_back();
+        for (size_t n = 0; n < mayor; ++n)
+            for (const auto& [grupo, suyos] : grupos)
+                if (n < suyos.size())
+                    fila.push_back (suyos[n]);
     }
+
+    std::vector<bool> tomado (pista.size(), false);
+    std::vector<size_t> sigue (filas.size(), 0);
+    std::vector<Sonido> quedan;
+
+    while ((int) quedan.size() < caben)
+        for (size_t f = 0; f < filas.size() && (int) quedan.size() < caben; ++f)
+        {
+            while (sigue[f] < filas[f].size() && tomado[filas[f][sigue[f]]])
+                ++sigue[f];
+
+            if (sigue[f] < filas[f].size())
+            {
+                tomado[filas[f][sigue[f]]] = true;
+                quedan.push_back (pista[filas[f][sigue[f]]]);
+            }
+        }
+
+    pista = std::move (quedan);
 }
 }
 
@@ -363,6 +387,23 @@ int Lista::lugar (int pista, int indice) const
     return n % lugares;
 }
 
+int Lista::buscar (int pista, const Sonido& cual) const
+{
+    const auto& suyos = pistas[(size_t) pista];
+    auto donde = std::find_if (suyos.begin(), suyos.end(), [&cual] (const Sonido& s) { return s.es (cual); });
+
+    if (donde == suyos.end() && cual.nombre.isNotEmpty())
+        donde = std::find_if (suyos.begin(), suyos.end(), [&cual] (const Sonido& s) { return s.suenaIgual (cual); });
+
+    return donde == suyos.end() ? -1 : (int) (donde - suyos.begin());
+}
+
+bool Lista::trae (int pista, const juce::String& libreria) const
+{
+    return librerias.contains (libreria)
+        && (! completa || tipos[(size_t) pista] != Tipo::otro || deOtro.contains (libreria));
+}
+
 double Lista::pausa() const
 {
     // Medido en FL el 30 de diciembre de 2026: crece con el cuadrado.
@@ -426,14 +467,27 @@ juce::ValueTree Lista::guardar() const
 {
     juce::ValueTree raiz ("Lista");
     raiz.setProperty ("librerias", librerias.joinIntoString ("|"), nullptr);
+    raiz.setProperty ("completa", completa, nullptr);
+    raiz.setProperty ("deOtro", deOtro.joinIntoString ("|"), nullptr);
     raiz.setProperty ("inicio", inicio, nullptr);
     raiz.setProperty ("salidas", conSalidas, nullptr);
 
     for (size_t i = 0; i < pistas.size(); ++i)
     {
-        juce::StringArray nombres;
+        juce::StringArray nombres;      // libreria.orden+otra+otra:nombre
+
         for (const auto& s : pistas[i])
-            nombres.add (juce::String (librerias.indexOf (s.libreria)) + (s.orden > 0 ? "." + juce::String (s.orden) : juce::String()) + ":" + s.nombre);
+        {
+            juce::String t (librerias.indexOf (s.libreria));
+
+            if (s.orden > 0)
+                t << "." << s.orden;
+
+            for (const auto& otra : s.tambien)
+                t << "+" << librerias.indexOf (otra);
+
+            nombres.add (t + ":" + s.nombre);
+        }
 
         juce::ValueTree pista ("Sonidos");
         pista.setProperty ("tipo", (int) tipos[i], nullptr);
@@ -449,6 +503,9 @@ Lista Lista::abrir (const juce::ValueTree& guardada)
     Lista lista;
     lista.librerias = juce::StringArray::fromTokens (guardada["librerias"].toString(), "|", {});
     lista.librerias.removeEmptyStrings();
+    lista.completa = (bool) guardada["completa"];
+    lista.deOtro = juce::StringArray::fromTokens (guardada["deOtro"].toString(), "|", {});
+    lista.deOtro.removeEmptyStrings();
     lista.inicio = juce::jlimit (0, lugares - 1, (int) guardada["inicio"]);
     lista.conSalidas = (bool) guardada["salidas"];
 
@@ -462,11 +519,15 @@ Lista Lista::abrir (const juce::ValueTree& guardada)
 
         for (const auto& n : nombres)
         {
+            const auto datos = n.upToFirstOccurrenceOf (":", false, false);
             Sonido s;
-            s.libreria = lista.librerias[n.getIntValue()];
+            s.libreria = lista.librerias[datos.getIntValue()];
             s.nombre = n.fromFirstOccurrenceOf (":", false, false);
-            s.orden = n.upToFirstOccurrenceOf (":", false, false).fromFirstOccurrenceOf (".", false, false).getIntValue();
+            s.orden = datos.fromFirstOccurrenceOf (".", false, false).getIntValue();
             s.tipo = tipo;
+
+            for (const auto& otra : juce::StringArray::fromTokens (datos.fromFirstOccurrenceOf ("+", false, false), "+", {}))
+                s.tambien.add (lista.librerias[otra.getIntValue()]);
 
             if (lista.cuantos() < lugares)
                 lista.pistas[(size_t) i].push_back (std::move (s));
@@ -476,22 +537,45 @@ Lista Lista::abrir (const juce::ValueTree& guardada)
     return lista;
 }
 
-Lista armarLista (const Catalogo& catalogo, const juce::StringArray& librerias, const Tipos& tipos, const Lista& anterior)
+Lista armarLista (const Catalogo& catalogo, const juce::StringArray& escogidas, const Tipos& tipos, const Lista& anterior)
 {
     Lista nueva;
-    nueva.librerias = librerias;
+    nueva.librerias = libreriasDe (catalogo);
     nueva.tipos = tipos;
-    nueva.conSalidas = true;
+    nueva.completa = nueva.conSalidas = true;
 
-    // Entre menos librerías, más de cada una. Hasta la mitad de los lugares, la lista que
-    // siga no se encima con esta y FL casi no se detiene al abrir el proyecto.
-    int porLibreria = Lista::lugares / 2;
-    juntar (nueva, catalogo, porLibreria);
+    for (size_t i = 0; i < tipos.size(); ++i)
+    {
+        const bool esOtro = tipos[i] == Tipo::otro;
+        nueva.pistas[i] = distintos (catalogo, tipos[i], esOtro ? escogidas : nueva.librerias);
 
-    while (nueva.cuantos() > Lista::lugares / 2 && porLibreria > 128)
-        juntar (nueva, catalogo, porLibreria /= 2);
+        if (esOtro)
+            nueva.deOtro = escogidas;
+    }
 
-    recortar (nueva.pistas, Lista::lugares);
+    // Si no caben, ceden las pistas que traen más: los bajos y Otro.
+    const auto suman = [&nueva] (int tope)
+    {
+        int n = 0;
+        for (const auto& pista : nueva.pistas)
+            n += juce::jmin (tope, (int) pista.size());
+        return n;
+    };
+
+    int tope = Lista::lugares;
+    while (suman (tope) > Lista::lugares)
+        --tope;
+
+    for (auto& pista : nueva.pistas)
+    {
+        if ((int) pista.size() > tope)
+            recortar (pista, nueva.librerias, tope);
+
+        std::stable_sort (pista.begin(), pista.end(), [] (const Sonido& a, const Sonido& b)
+        {
+            return a.orden != b.orden ? a.orden < b.orden : a.corto().compareNatural (b.corto()) < 0;
+        });
+    }
 
     // La misma lista conserva sus lugares: la que ya está en Omnisphere sigue sirviendo.
     bool igual = true;

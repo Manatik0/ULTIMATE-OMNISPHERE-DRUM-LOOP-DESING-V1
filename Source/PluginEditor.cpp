@@ -407,56 +407,112 @@ private:
 };
 
 //==============================================================================
-// Escoger librerías de Omnisphere y los pasos para cargarle la lista.
+// De qué librerías salen los sonidos y, una vez por rola, los pasos para que Omnisphere abra
+// la lista.
 class PanelDeLibrerias final : public juce::Component
 {
 public:
     explicit PanelDeLibrerias (OchoProcessor& o) : ocho (o)
     {
-        cerrar.setButtonText ("Cerrar");
-        cerrar.onClick = [this] { setVisible (false); };
-        hacer.setColour (juce::TextButton::buttonColourId, color::acento);
-        hacer.setColour (juce::TextButton::textColourOffId, color::fondo);
-        hacer.onClick = [this] { hacerLista(); };
-        addAndMakeVisible (cerrar);
-        addAndMakeVisible (hacer);
+        const auto poner = [this] (juce::TextButton& boton, const juce::String& texto, std::function<void()> alPicar)
+        {
+            boton.setButtonText (texto);
+            boton.onClick = std::move (alPicar);
+            addChildComponent (boton);
+        };
+
+        poner (todas, "Todas", [this] { marcar (true); });
+        poner (ninguna, "Ninguna", [this] { marcar (false); });
+        poner (verPasos, {}, [this] { abrirPasos(); });
+        poner (listo, "Listo", [this]
+        {
+            const bool escogio = ! ocho.libreriasElegidas().isEmpty();
+
+            if (escogio && (ocho.faltaAbrirLista() || ocho.listaDeSonidos()->cuantos() == 0))
+            {
+                abrirPasos();
+                return;
+            }
+
+            setVisible (false);
+
+            if (escogio)
+                alEscoger();
+        });
+        poner (nuevos, "Nuevos sonidos", [this] { alPedirSonidos(); });
+        poner (ahoraNo, "Ahora no", [this] { ocho.dejarLaDeAntes(); setVisible (false); });
+        poner (yaLaAbri, txt ("Ya la abrí"), [this]
+        {
+            // Sin abrirla, los sonidos no cambian y no hay cómo saber por qué. A la segunda le
+            // cree, por si su Windows no apunta las lecturas.
+            if (insistir || ocho.omnisphereLeyoLaLista())
+            {
+                yaQuedo();
+                return;
+            }
+
+            insistir = true;
+            repaint();
+        });
+
+        nuevos.setColour (juce::TextButton::buttonColourId, Colour { 0xff7c5cff });     // como en la ventana
+        nuevos.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        yaLaAbri.setColour (juce::TextButton::buttonColourId, color::acento);
+        yaLaAbri.setColour (juce::TextButton::textColourOffId, color::fondo);
+        verPasos.setColour (juce::TextButton::buttonColourId, color::panel);
     }
 
-    std::function<void()> alTerminar;
+    std::function<void()> alPedirSonidos, alEscoger, alTerminar;
     std::function<void (juce::Component& boton)> alPicarOtro;   // pregunta en qué pista usarla
 
     void abrir (const juce::String& motivo = {})
     {
-        ocho.reponerLista();
-        ponerHecha (ocho.faltaAbrirLista() && ocho.listaDeSonidos()->tipos == ocho.tiposDePistas());
-        aviso = lista ? txt ("Falta abrir tu lista en Omnisphere. Sigue los pasos y pica Ya la abrí.") : motivo;
-        llenar (ocho.listaDeSonidos()->librerias);
-        setVisible (true);
-        toFront (false);
+        ensenar (false, motivo);
     }
 
-    bool enLosPasos() const     { return isVisible() && lista; }
+    // Si hace falta, primero hace la lista.
+    void abrirPasos (const juce::String& motivo = {})
+    {
+        if (ocho.faltaAbrirLista() && ocho.loQueFalta().isEmpty())
+        {
+            ocho.reponerLista();
+        }
+        else if (const auto error = ocho.hacerLista(); error.isNotEmpty())
+        {
+            abrir (error);
+            return;
+        }
 
-    // Omnisphere ya la abrió. Si anda escogiendo otras librerías, no lo interrumpe.
+        insistir = false;
+        ensenar (true, motivo);
+    }
+
+    bool enLosPasos() const     { return isVisible() && pasos; }
+
+    // Omnisphere ya la abrió. Si anda escogiendo librerías, no lo interrumpe.
     void yaQuedo()
     {
         ocho.yaAbrioLista();
 
-        if (isVisible() && ! lista)
-            return;
+        if (enLosPasos())
+            setVisible (false);
+        else if (isVisible())
+            contar();
 
-        setVisible (false);
         alTerminar();
     }
 
     // Con otros instrumentos cambian las librerías que sirven.
-    void actualizar (const juce::String& nueva = {})
+    void actualizar()
     {
-        auto prendidas = escogidas();
-        prendidas.add (nueva);
-        aviso.clear();
-        ponerHecha (false);
-        llenar (prendidas);
+        if (isVisible())
+            ensenar (false, {});
+    }
+
+    void visibilityChanged() override
+    {
+        if (! isVisible())
+            ocho.dejarDeEstrenar();
     }
 
     void paint (juce::Graphics& g) override
@@ -467,17 +523,43 @@ public:
         g.setColour (color::acento);
         g.drawRoundedRectangle (area, 10.0f, 1.5f);
 
-        const int w = getWidth() - 40;
-        int y = 10;
+        int y = 12;
         const auto linea = [&] (const juce::String& t, Colour tono, float tamano, bool negrita, int h)
         {
             g.setColour (tono);
             g.setFont (letra (tamano, negrita));
-            g.drawText (t, 20, y, w, h, juce::Justification::centredLeft);
+            g.drawText (t, margen, y, getWidth() - 2 * margen, h, juce::Justification::centredLeft);
             y += h;
         };
 
-        linea ("Sonidos de Omnisphere", color::acento, 16.0f, true, 26);
+        if (pasos)
+        {
+            linea ("Falta un paso en Omnisphere", color::acento, 18.0f, true, 28);
+            linea (aviso.isNotEmpty() ? aviso : txt ("Es para que el plugin le pueda cambiar los sonidos."), color::texto, 14.0f, false, 22);
+            linea (txt ("Es una vez por rola: después cambias de librerías cuando quieras."), color::tenue, 14.0f, false, 22);
+            y += 10;
+            linea (txt ("1.  En la ventana de Omnisphere, clic derecho en una parte vacía."), color::texto, 15.0f, false, 27);
+            linea ("2.  MIDI Learn and Automation  >  Load Template.", color::texto, 15.0f, false, 27);
+            linea (txt ("3.  Abre \"Ultimate Omni Drum Design\" y regresa aquí."), color::texto, 15.0f, false, 27);
+            y += 8;
+            linea (txt ("Para el Mixer: engrane de su ventana  >  Processing  >  Auto map outputs."), color::tenue, 14.0f, false, 21);
+            linea (txt ("Reemplaza las asignaciones MIDI de ese Omnisphere. Al abrir la rola, FL se detiene unos ")
+                       + juce::String (ocho.listaDeSonidos()->pausa(), 1) + " segundos.", color::tenue, 14.0f, false, 21);
+
+            if (ocho.ponerAlAbrir)
+                linea (txt ("Al regresar cambian los sonidos de tus pistas. A la que no quieras, ciérrale su candado."), color::tenue, 14.0f, false, 21);
+            else
+                y += 21;
+
+            y += 6;
+
+            if (insistir)
+                linea (txt ("Omnisphere todavía no la abre. Haz los pasos 1 a 3. Si ya los hiciste, pica otra vez."), color::alerta, 14.0f, true, 24);
+
+            return;
+        }
+
+        linea (txt ("Escoge tus librerías"), color::acento, 18.0f, true, 28);
 
         if (librerias.isEmpty())
         {
@@ -486,139 +568,213 @@ public:
             return;
         }
 
-        linea (aviso.isNotEmpty() ? aviso : txt ("Escoge las librerías que quieras usar. Entre menos, más rápido abre tu proyecto."),
-               aviso.isNotEmpty() ? color::texto : color::tenue, 14.0f, false, 24);
+        linea (aviso.isNotEmpty() ? aviso : txt ("Las flechas y Nuevos sonidos solo usan las que escojas. Cámbialas cuando quieras."),
+               aviso.isNotEmpty() ? color::texto : color::tenue, 14.0f, false, 22);
 
-        linea (hayDeOtro ? txt ("Las que dicen Otro no traen tus instrumentos: pícalas y escoge en qué pista usarlas.")
-                         : txt ("Otro trae voces, teclas, pads, texturas y más. Entre menos librerías, más sonidos de cada una."),
-               color::tenue, 14.0f, false, 20);
+        for (const auto& grupo : grupos)
+        {
+            y = grupo.y;
+            linea (grupo.nombre, color::tenue, 12.0f, true, altoDeTitulo);
+        }
 
-        y = getHeight() - 223;
-        linea (cuenta, color::texto, 14.0f, true, 26);
-        linea (insistir ? txt ("Omnisphere todavía no la abre. Haz los pasos 1 a 3. Si ya los hiciste, pica otra vez.")
-                        : lista ? txt ("Lista hecha. Ahora, en Omnisphere:") : txt ("Después, en Omnisphere (una vez por proyecto):"),
-               insistir ? color::alerta : lista ? color::acento : color::tenue, 14.0f, lista, 24);
-        const auto tono = lista ? color::texto : color::tenue;
-        linea (txt ("1.  Clic derecho en una parte vacía de su ventana."), tono, 14.0f, false, 21);
-        linea ("2.  MIDI Learn and Automation  >  Load Template.", tono, 14.0f, false, 21);
-        linea ("3.  Abre \"Ultimate Omni Drum Design\".", tono, 14.0f, false, 21);
-        linea (txt ("4.  Engrane de su ventana  >  Processing  >  Auto map outputs: cada pista tendrá su canal del Mixer."), tono, 14.0f, false, 21);
-        y += 3;
-        linea (txt ("Abrirla reemplaza las asignaciones MIDI de ese Omnisphere."), color::tenue, 12.0f, false, 17);
-        linea (txt ("El plugin no conoce los sonidos que ya traes: ciérrales el candado a los que quieras conservar."), color::tenue, 12.0f, false, 17);
+        y = getHeight() - 98;
+        linea (cuenta, color::texto, 14.0f, true, 22);
+        linea (nota, falta ? color::acento : color::tenue, 14.0f, false, 22);
     }
 
     void resized() override
     {
-        for (int i = 0; i < librerias.size(); ++i)
-            librerias[i]->setBounds (20 + i % columnas * (botonAncho + 8), primeraFila + i / columnas * filaDeLibrerias, botonAncho, 27);
+        const int abajo = getHeight() - 42, derecha = getWidth() - margen;
+        int y = primerGrupo;
+        grupos.clear();
 
-        cerrar.setBounds (getWidth() - 20 - 130 - 8 - 84, getHeight() - 42, 84, 28);
-        hacer.setBounds (getWidth() - 20 - 130, getHeight() - 42, 130, 28);
+        for (int cual = 0; cual < 3; ++cual)
+        {
+            int n = 0;
+
+            for (auto* boton : librerias)
+                if (grupoDe (*boton) == cual)
+                {
+                    boton->setBounds (margen + n % columnas * (botonAncho + 8), y + altoDeTitulo + n / columnas * altoDeFila, botonAncho, 27);
+                    ++n;
+                }
+
+            if (n > 0)
+            {
+                grupos.push_back ({ txt (cual == 0 ? "BATERÍA" : cual == 1 ? "SOLO TRAEN BAJO" : "VOCES, TECLAS, PADS Y MÁS: PARA UNA PISTA CON OTRO"), y });
+                y += altoDeTitulo + (n + columnas - 1) / columnas * altoDeFila + 6;
+            }
+        }
+
+        ninguna.setBounds (derecha - 84, 14, 84, 25);
+        todas.setBounds (derecha - 84 - 8 - 84, 14, 84, 25);
+        verPasos.setBounds (margen, abajo, 206, 28);
+        listo.setBounds (derecha - 140 - 8 - 84, abajo, 84, 28);
+        nuevos.setBounds (derecha - 140, abajo, 140, 28);
+        ahoraNo.setBounds (derecha - 130 - 8 - 96, abajo, 96, 28);
+        yaLaAbri.setBounds (derecha - 130, abajo, 130, 28);
     }
 
 private:
-    static constexpr int columnas = 3, botonAncho = 220, primeraFila = 86, filaDeLibrerias = 32;
+    static constexpr int margen = 20, columnas = 4, botonAncho = 220, primerGrupo = 72, altoDeTitulo = 22, altoDeFila = 32;
+    struct Grupo { juce::String nombre; int y; };
 
-    void llenar (const juce::StringArray& prendidas)
+    static int grupoDe (const juce::Component& boton)   { return boton.getProperties()["grupo"]; }
+
+    void ensenar (bool losPasos, const juce::String& motivo)
+    {
+        pasos = losPasos;
+        aviso = motivo;
+
+        if (! pasos)
+            llenar();
+
+        for (auto* boton : librerias)
+            boton->setVisible (! pasos);
+
+        const bool hay = ! pasos && ! librerias.isEmpty();
+        todas.setVisible (hay);
+        ninguna.setVisible (hay);
+        nuevos.setVisible (hay);
+        listo.setVisible (! pasos);
+        ahoraNo.setVisible (pasos);
+        yaLaAbri.setVisible (pasos);
+        contar();
+
+        int filas = 0, titulos = 0;
+        for (int cual = 0; cual < 3; ++cual)
+        {
+            const auto n = (int) std::count_if (librerias.begin(), librerias.end(), [cual] (const auto* boton) { return grupoDe (*boton) == cual; });
+            filas += (n + columnas - 1) / columnas;
+            titulos += n > 0 ? 1 : 0;
+        }
+
+        setSize (pasos ? 660 : columnas * (botonAncho + 8) - 8 + 2 * margen,
+                 pasos ? 324 : primerGrupo + titulos * (altoDeTitulo + 6) + filas * altoDeFila + 104);
+        setTopLeftPosition ((ancho - getWidth()) / 2, (alto - getHeight()) / 2);
+        resized();
+        setVisible (true);
+        toFront (false);
+        repaint();
+    }
+
+    void llenar()
     {
         const auto tipos = ocho.tiposDePistas();
+        const auto elegidas = ocho.libreriasElegidas();
+        const bool hayOtro = std::find (tipos.begin(), tipos.end(), motor::Tipo::otro) != tipos.end();
         librerias.clear();
-        hayDeOtro = false;
 
-        for (const auto& nombre : sonidos::libreriasDe (ocho.catalogo()))
+        // Del disco y no de su lista: así salen también las que instaló después.
+        previa = std::make_shared<const sonidos::Lista> (sonidos::armarLista (ocho.catalogo(), elegidas, tipos, {}));
+
+        for (const auto& nombre : previa->librerias)
         {
-            const int cuantos = sonidos::armarLista (ocho.catalogo(), { nombre }, tipos, {}).cuantos();
-            const bool sirve = cuantos > 0;
-            hayDeOtro = hayDeOtro || ! sirve;
+            int deBateria = 0, bajos = 0;
+
+            for (size_t i = 0; i < tipos.size(); ++i)
+                if (tipos[i] != motor::Tipo::otro)
+                    (tipos[i] == motor::Tipo::bajo ? bajos : deBateria)
+                        += (int) std::count_if (previa->pistas[i].begin(), previa->pistas[i].end(), [&nombre] (const auto& s) { return s.vieneEn (nombre); });
+
+            const int cuantos = deBateria + bajos;
+            const bool sirve = cuantos > 0 || hayOtro;
             auto* boton = librerias.add (new juce::TextButton());
             boton->setName (nombre);
-            boton->setButtonText (nombre + "  " + (sirve ? juce::String (cuantos) : juce::String ("Otro")));
+            boton->setButtonText (cuantos > 0 ? nombre + "  " + juce::String (cuantos) : nombre);
+            boton->getProperties().set ("grupo", deBateria > 0 ? 0 : bajos > 0 ? 1 : 2);
             boton->setColour (juce::TextButton::textColourOffId, sirve ? color::texto : color::tenue);
             boton->setClickingTogglesState (sirve);
-            boton->setToggleState (sirve && prendidas.contains (nombre), juce::dontSendNotification);
+            boton->setToggleState (sirve && elegidas.contains (nombre), juce::dontSendNotification);
             boton->onClick = [this, boton, sirve]
             {
-                if (! sirve)
-                {
+                if (sirve)
+                    guardar();
+                else
                     alPicarOtro (*boton);
-                    return;
-                }
-
-                if (lista)
-                    aviso.clear();
-
-                ponerHecha (false);
-                contar();
             };
             addAndMakeVisible (boton);
         }
-
-        const int filas = (librerias.size() + columnas - 1) / columnas;
-        setSize (columnas * (botonAncho + 8) + 32, primeraFila + filas * filaDeLibrerias + 235);
-        contar();
     }
 
-    juce::StringArray escogidas() const
+    void marcar (bool prendidas)
+    {
+        for (auto* boton : librerias)
+            if (boton->getClickingTogglesState())
+                boton->setToggleState (prendidas, juce::dontSendNotification);
+
+        guardar();
+    }
+
+    void guardar()
     {
         juce::StringArray nombres;
         for (const auto* boton : librerias)
             if (boton->getToggleState())
                 nombres.add (boton->getName());
-        return nombres;
+
+        aviso.clear();
+        ocho.elegirLibrerias (nombres);
+        contar();
     }
 
+    // Lo que dice abajo, según las que trae escogidas.
     void contar()
     {
-        const auto cuales = escogidas();
-        const auto nueva = sonidos::armarLista (ocho.catalogo(), cuales, ocho.tiposDePistas(), {});
-        cuenta = cuales.isEmpty() ? txt ("Ninguna escogida.")
-                                  : juce::String (nueva.cuantos()) + txt (" sonidos. Al abrir tu proyecto, FL se detiene unos ")
-                                      + juce::String (nueva.pausa(), 1) + " segundos.";
-        hacer.setEnabled (! cuales.isEmpty());
-        hacer.setAlpha (cuales.isEmpty() ? 0.4f : 1.0f);
-        resized();
-        repaint();
-    }
+        if (pasos || previa == nullptr)
+            return;
 
-    void ponerHecha (bool hecha)
-    {
-        lista = hecha;
-        insistir = false;
-        hacer.setButtonText (hecha ? txt ("Ya la abrí") : juce::String ("Hacer la lista"));
-    }
+        const auto elegidas = ocho.libreriasElegidas();
+        const auto actual = ocho.listaDeSonidos();
+        const auto faltan = ocho.loQueFalta();
+        juce::StringArray sinNada;
+        int cuantos = 0;
+        bool hayOtro = false;
 
-    void hacerLista()
-    {
-        if (lista)
+        for (int i = 0; i < numPistas; ++i)
         {
-            // Sin abrirla, los sonidos no cambian y no hay cómo saber por qué. A la segunda
-            // le cree, por si su Windows no apunta las lecturas.
-            if (insistir || ocho.omnisphereLeyoLaLista())
+            if (previa->tipos[(size_t) i] == motor::Tipo::otro)
             {
-                yaQuedo();
-                return;
+                hayOtro = true;     // trae cientos por librería: solo se cuentan al hacer la lista
+                continue;
             }
 
-            insistir = true;
-            repaint();
-            return;
+            const auto& suyos = previa->pistas[(size_t) i];
+            const auto n = (int) std::count_if (suyos.begin(), suyos.end(), [&elegidas] (const auto& s)
+            {
+                return std::any_of (elegidas.begin(), elegidas.end(), [&s] (const auto& cual) { return s.vieneEn (cual); });
+            });
+            cuantos += n;
+
+            if (n == 0)
+                sinNada.add (ocho.nombreDePista (i));
         }
 
-        const auto error = ocho.hacerLista (escogidas());
-        ponerHecha (error.isEmpty());
-
-        if (! lista)
-            cuenta = error;
-
+        const bool hayLista = actual->cuantos() > 0;
+        const auto deBateria = juce::String (cuantos) + " sonidos para tus pistas";
+        falta = hayLista && (ocho.faltaAbrirLista() || ! faltan.isEmpty());
+        cuenta = elegidas.isEmpty() ? txt ("Escoge al menos una.")
+               : ! hayOtro          ? deBateria + "."
+               : cuantos > 0        ? deBateria + txt (", más los de Otro.") : txt ("Solo traen sonidos para Otro.");
+        nota = elegidas.isEmpty()        ? juce::String()
+             : ! falta                   ? sinNada.isEmpty() ? juce::String() : "No traen " + sinNada.joinIntoString (", ") + "."
+             : ocho.faltaAbrirLista()    ? txt ("Falta un paso en Omnisphere para que te cambie los sonidos.")
+                                         : txt ("En esta rola Omnisphere todavía no trae los sonidos de ") + faltan.joinIntoString (", ") + ".";
+        verPasos.setButtonText (ocho.faltaAbrirLista() ? juce::String ("Ver los pasos") : txt (falta ? "Agregar" : "¿No cambian los sonidos?"));
+        verPasos.setColour (juce::TextButton::textColourOffId, falta ? color::acento : color::tenue);
+        verPasos.setVisible (hayLista && ! elegidas.isEmpty() && ! librerias.isEmpty());
+        nuevos.setEnabled (! elegidas.isEmpty());
+        nuevos.setAlpha (elegidas.isEmpty() ? 0.4f : 1.0f);
         repaint();
     }
 
     OchoProcessor& ocho;
     juce::OwnedArray<juce::TextButton> librerias;
-    juce::TextButton cerrar, hacer;
-    juce::String aviso, cuenta;
-    bool lista = false, insistir = false, hayDeOtro = false;
+    juce::TextButton todas, ninguna, verPasos, listo, nuevos, ahoraNo, yaLaAbri;
+    std::vector<Grupo> grupos;
+    std::shared_ptr<const sonidos::Lista> previa;       // lo que hay para sus pistas, aunque Omnisphere no lo traiga
+    juce::String aviso, cuenta, nota;
+    bool pasos = false, insistir = false, falta = false;
 };
 
 //==============================================================================
@@ -901,21 +1057,21 @@ public:
         biblioteca.onClick = [this] { menuDeBiblioteca(); };
         addAndMakeVisible (biblioteca);
 
-        librerias.setTooltip (txt ("De qué librería de Omnisphere salen los sonidos"));
-        librerias.onClick = [this] { menuDeLibrerias(); };
+        librerias.setComponentID ("librerias");
+        librerias.onClick = [this]
+        {
+            if (panelDeLibrerias.isVisible())
+                panelDeLibrerias.setVisible (false);
+            else
+                abrirLibrerias();
+        };
         addAndMakeVisible (librerias);
 
         otrosSonidos.setButtonText ("Nuevos sonidos");
-        otrosSonidos.setTooltip (txt ("Le cambia el sonido a las pistas sin candado, todos de una misma librería"));
+        otrosSonidos.setTooltip (txt ("Le pone sonidos al azar a las pistas sin candado, solo de las librerías que escogiste"));
         otrosSonidos.setColour (juce::TextButton::buttonColourId, Colour { 0xff7c5cff });
         otrosSonidos.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-        otrosSonidos.onClick = [this]
-        {
-            if (ocho.listaDeSonidos()->cuantos() == 0 || ocho.faltaAbrirLista())
-                abrirLibrerias();
-            else
-                decir (ocho.nuevosSonidos (juce::Random::getSystemRandom()));
-        };
+        otrosSonidos.onClick = [this] { pedirNuevosSonidos(); };
         addAndMakeVisible (otrosSonidos);
 
         grabar.setButtonText ("Grabar");
@@ -1046,9 +1202,21 @@ public:
         addChildComponent (panel);
         addChildComponent (guardarPatron);
         addChildComponent (panelDeLibrerias);
+        panelDeLibrerias.alPedirSonidos = [this] { pedirNuevosSonidos(); };
+        panelDeLibrerias.alEscoger = [this]
+        {
+            for (int i = 0; i < numPistas; ++i)
+                if (ocho.sonidoDePista (i).nombre.isNotEmpty())
+                    return;
+
+            decir (txt ("Pica Nuevos sonidos para ponerle sonido a tus pistas."));
+        };
         panelDeLibrerias.alTerminar = [this]
         {
-            decir (txt ("Listo. Prueba sonidos con las flechas o con Nuevos sonidos. El número de la derecha es el canal del Mixer de cada pista."));
+            if (ocho.ponerAlAbrir.exchange (false))
+                pedirNuevosSonidos();
+            else
+                decir (txt ("Listo. Prueba sonidos con las flechas o con Nuevos sonidos. El número de la derecha es el canal del Mixer de cada pista."));
         };
         panelDeLibrerias.alPicarOtro = [this] (juce::Component& boton) { menuDeOtro (boton); };
         guardarPatron.alGuardar = [this] (const juce::String& nombre) { decir (ocho.guardarEnBiblioteca (nombre)); };
@@ -1064,7 +1232,11 @@ public:
             if (ocho.omnisphereLeyoLaLista())
                 panelDeLibrerias.yaQuedo();
             else
-                abrirLibrerias();
+                abrirPasos();
+        }
+        else if (ocho.estaVacio())
+        {
+            abrirLibrerias();
         }
     }
 
@@ -1402,12 +1574,14 @@ private:
 
         const int numGenero = ocho.numGeneroElegido();
         genero.setButtonText (numGenero < 0 ? juce::String ("Cualquiera") : ocho.nombresDeGeneros()[numGenero]);
-        const auto lista = ocho.listaDeSonidos();
-        const auto deLibreria = ocho.libreriaElegida();
-        librerias.setButtonText ("Sonidos: " + (lista->cuantos() == 0 ? txt ("escoge librerías")
-                                                : ocho.faltaAbrirLista() ? txt ("falta abrir la lista")
-                                                : deLibreria.isNotEmpty() ? deLibreria
-                                                : lista->librerias.size() == 1 ? lista->librerias[0] : txt ("todas tus librerías")));
+        const auto elegidas = ocho.libreriasElegidas();
+        const bool llama = elegidas.isEmpty() || ocho.faltaAbrirLista();
+        librerias.setButtonText (elegidas.isEmpty()       ? txt ("Escoge tus librerías")
+                                 : ocho.faltaAbrirLista() ? juce::String ("Falta un paso en Omnisphere")
+                                 : elegidas.size() == 1   ? txt ("Librería: ") + elegidas[0]
+                                                          : txt ("Librerías: ") + juce::String (elegidas.size()) + " escogidas");
+        librerias.setColour (juce::TextButton::textColourOffId, llama ? color::acento : color::texto);
+        librerias.setTooltip (elegidas.isEmpty() ? txt ("De qué librerías de Omnisphere salen los sonidos") : elegidas.joinIntoString (", "));
         grabar.setToggleState (ocho.estaGrabando(), juce::dontSendNotification);
         deshacer.setEnabled (ocho.hayDeshacer());
         deshacer.setAlpha (ocho.hayDeshacer() ? 1.0f : 0.4f);
@@ -1420,10 +1594,10 @@ private:
             fila.dibujo.tipo = ocho.tipoDePista (i);
 
             const auto sonido = ocho.sonidoDePista (i);
-            const bool tiene = ocho.tieneSonidos (i);
-            fila.sonido.poner (sonido.nombre.isNotEmpty() ? sonido.corto() : tiene ? txt ("Escoger sonido") : juce::String());
+            const bool tiene = ocho.haySonidos (i);
+            fila.sonido.poner (sonido.nombre.isNotEmpty() ? sonido.corto() : ocho.tieneSonidos (i) ? txt ("Escoger sonido") : juce::String());
             acomodarNombre (i);
-            fila.sonido.setTooltip (sonido.nombre.isNotEmpty() ? sonido.corto() + " (" + sonido.libreria + ")" : juce::String());
+            fila.sonido.setTooltip (sonido.nombre.isNotEmpty() ? sonido.corto() + " (" + ocho.libreriaDe (sonido) + ")" : juce::String());
             fila.antes.setAlpha (tiene ? 1.0f : 0.45f);
             fila.despues.setAlpha (tiene ? 1.0f : 0.45f);
             fila.mixer.setButtonText (juce::String (ocho.canalDelMixer (ocho.salidaDePista (i))));
@@ -1594,12 +1768,12 @@ private:
         const auto que = "Pista " + juce::String (pista + 1) + ": " + OchoProcessor::nombresDeTipos()[(int) tipo];
 
         // Los sonidos del instrumento nuevo no están en la lista que Omnisphere cargó.
-        if (ocho.tieneSonidos (pista))                      decir (que + ". Escoge su sonido con las flechas.");
+        if (ocho.haySonidos (pista))                        decir (que + ". Escoge su sonido con las flechas.");
         else if (ocho.listaDeSonidos()->cuantos() == 0)     decir (que + ". Ponle su sonido en Omnisphere o con las flechas.");
-        else decir (que + txt (". No viene en tu lista de sonidos: para escogerlo desde aquí, haz otra en Sonidos."));
+        else if (ocho.tieneSonidos (pista))                 decir (que + txt (". Tus librerías no lo traen: escoge otra en Librerías."));
+        else decir (que + txt (". Omnisphere todavía no trae sus sonidos: pica una de sus flechas y sigue los pasos."));
 
-        if (panelDeLibrerias.isVisible())
-            panelDeLibrerias.actualizar();
+        panelDeLibrerias.actualizar();
     }
 
     // Las librerías que no traen sus instrumentos se usan en una pista de Otro.
@@ -1614,8 +1788,10 @@ private:
 
         mostrar (menu, boton, [this, libreria] (int opcion)
         {
+            auto elegidas = ocho.libreriasElegidas();
+            elegidas.addIfNotAlreadyThere (libreria);
+            ocho.elegirLibrerias (elegidas);
             cambiarInstrumento (opcion - 1, motor::Tipo::otro);
-            panelDeLibrerias.actualizar (libreria);
         });
     }
 
@@ -1624,58 +1800,46 @@ private:
         panel.setVisible (false);
         guardarPatron.setVisible (false);
         panelDeLibrerias.abrir (motivo);
-        panelDeLibrerias.setTopLeftPosition ((ancho - panelDeLibrerias.getWidth()) / 2,
-                                             juce::jmax (8, (alto - panelDeLibrerias.getHeight()) / 2));
     }
 
-    void menuDeLibrerias()
+    void abrirPasos (const juce::String& motivo = {})
     {
-        const auto lista = ocho.listaDeSonidos();
+        panel.setVisible (false);
+        guardarPatron.setVisible (false);
+        panelDeLibrerias.abrirPasos (motivo);
+    }
 
-        if (lista->cuantos() == 0 || ocho.faltaAbrirLista())
+    void pedirNuevosSonidos()
+    {
+        if (ocho.libreriasElegidas().isEmpty())
         {
             abrirLibrerias();
-            return;
         }
-
-        const auto elegida = ocho.libreriaElegida();
-        juce::PopupMenu menu;
-        menu.addSectionHeader (txt ("Librerías de Omnisphere"));
-
-        for (int i = 0; i < lista->librerias.size(); ++i)
-            menu.addItem (10 + i, lista->librerias[i], true, lista->librerias[i] == elegida || lista->librerias.size() == 1);
-
-        if (lista->librerias.size() > 1)
-            menu.addItem (1, "Todas (Nuevos sonidos escoge una)", true, elegida.isEmpty());
-
-        menu.addSeparator();
-        menu.addItem (2, txt ("Escoger librerías..."));
-        mostrar (menu, librerias, [this, lista] (int opcion)
+        else if (ocho.faltanLosPasos())
         {
-            if (opcion == 2)
-                abrirLibrerias();
-            else
-                ocho.elegirLibreria (opcion == 1 || lista->librerias.size() == 1 ? juce::String() : lista->librerias[opcion - 10]);
-        });
+            abrirPasos();
+            ocho.ponerAlAbrir = panelDeLibrerias.enLosPasos();
+        }
+        else
+        {
+            panelDeLibrerias.setVisible (false);
+            decir (ocho.nuevosSonidos (juce::Random::getSystemRandom()));
+        }
     }
 
-    // Si la pista no tiene sonidos en la lista, explica por qué.
+    // Si todavía no puede escoger el sonido de esa pista, le enseña qué falta.
     bool faltanSonidos (int pista)
     {
-        if (ocho.tieneSonidos (pista))
-        {
-            if (ocho.faltaAbrirLista())
-                abrirLibrerias();       // otra vez los pasos
+        const auto falta = ocho.loQueFalta (pista).joinIntoString (", ");
 
-            return ocho.faltaAbrirLista();
-        }
-
-        const auto nombre = OchoProcessor::nombresDeTipos()[(int) ocho.tipoDePista (pista)];
-
-        if (ocho.listaDeSonidos()->cuantos() == 0)
+        if (ocho.libreriasElegidas().isEmpty())
             abrirLibrerias();
+        else if (ocho.faltaAbrirLista() || ocho.listaDeSonidos()->cuantos() == 0)
+            abrirPasos();
+        else if (! ocho.haySonidos (pista) && falta.isNotEmpty())
+            abrirPasos (txt ("En esta rola Omnisphere todavía no trae los sonidos de ") + falta + ".");
         else
-            abrirLibrerias (txt ("Tu lista no trae nada para ") + nombre + txt (". Escoge librerías, hazla otra vez y ábrela en Omnisphere."));
+            return false;
 
         return true;
     }
@@ -1691,10 +1855,7 @@ private:
     {
         if (! ocho.puedeCambiarSalidas())
         {
-            const auto lista = ocho.listaDeSonidos();
-            abrirLibrerias (lista->cuantos() == 0 ? txt ("Para escoger el canal del Mixer, primero haz tu lista y ábrela en Omnisphere.")
-                            : lista->conSalidas   ? juce::String()
-                                                  : txt ("Tu lista es de antes de los canales del Mixer. Hazla otra vez y ábrela en Omnisphere."));
+            abrirPasos (txt ("Así puede mandar cada pista a su canal del Mixer."));
             return;
         }
 
@@ -1737,20 +1898,26 @@ private:
         if (faltanSonidos (pista))
             return;
 
+        if (! ocho.haySonidos (pista))
+        {
+            decir (ocho.cambiarSonido (pista, 1));      // dice por qué
+            return;
+        }
+
         const auto lista = ocho.listaDeSonidos();
-        const auto elegida = ocho.libreriaElegida();
+        const auto elegidas = ocho.libreriasElegidas();
         const auto puesto = ocho.sonidoDePista (pista);
         const auto& suyos = lista->pistas[(size_t) pista];
         const bool porGrupos = ocho.tipoDePista (pista) == motor::Tipo::otro;
         juce::PopupMenu menu;
 
-        for (const auto& libreria : lista->librerias)
+        for (const auto& libreria : elegidas)
         {
             juce::PopupMenu parte;
             std::map<int, juce::PopupMenu> grupos;      // voces, teclas, pads...
 
             for (size_t n = 0; n < suyos.size(); ++n)
-                if (suyos[n].libreria == libreria)
+                if (suyos[n].vieneEn (libreria))
                     (porGrupos ? grupos[suyos[n].orden] : parte).addItem ((int) n + 1, suyos[n].corto(), true, suyos[n].es (puesto));
 
             for (const auto& [grupo, dentro] : grupos)
@@ -1759,7 +1926,7 @@ private:
             if (parte.getNumItems() == 0)
                 continue;
 
-            if (elegida == libreria || lista->librerias.size() == 1)
+            if (elegidas.size() == 1)
             {
                 menu = parte;
                 break;

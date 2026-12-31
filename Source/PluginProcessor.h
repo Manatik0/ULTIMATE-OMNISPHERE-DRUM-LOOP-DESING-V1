@@ -88,7 +88,7 @@ public:
     // parte; qué nota es de qué sonido lo dice la lista que Omnisphere tiene cargada.
     const sonidos::Catalogo& catalogo();                        // la primera vez lee el disco
     std::shared_ptr<const sonidos::Lista> listaDeSonidos() const;
-    juce::String hacerLista (const juce::StringArray& librerias);   // vacío = quedó
+    juce::String hacerLista();                                  // vacío = quedó
     // Con una lista recién hecha no se manda nada: la que Omnisphere sigue trayendo
     // podría ponerle a otra pista un sonido equivocado.
     bool faltaAbrirLista() const                                { return porAbrir; }
@@ -97,10 +97,24 @@ public:
     bool omnisphereLeyoLaLista() const;
     void reponerLista();                                        // si otro proyecto puso la suya encima
     void yaAbrioLista();
-    juce::String libreriaElegida() const;                       // vacío = todas las de la lista
-    void elegirLibreria (const juce::String& libreria);
+    bool dejarLaDeAntes();                                      // si al final no la abre
+    // Lo que Omnisphere todavía no trae: el instrumento de una pista, si lo cambió, o librerías,
+    // si su lista es de antes, si las instaló después o si la pista es de Otro.
+    juce::StringArray loQueFalta (int pista) const;
+    juce::StringArray loQueFalta() const;                       // de todas
+    bool faltanLosPasos() const;                                // para que Nuevos sonidos tenga de dónde
+
+    // Las flechas y Nuevos sonidos solo usan las librerías escogidas. Se cambian cuando sea:
+    // Omnisphere ya trae los sonidos de todas.
+    juce::StringArray libreriasElegidas() const;
+    void elegirLibrerias (const juce::StringArray& cuales);
+    juce::String libreriaDe (const sonidos::Sonido& sonido) const;  // de las escogidas, en la que viene
+    bool estaVacio() const                                      { return estrenando && libreriasElegidas().isEmpty(); }
+    void dejarDeEstrenar();                                     // la ventana ya no abre en las librerías
+
     sonidos::Tipos tiposDePistas() const;
     bool tieneSonidos (int pista) const;                        // en la lista, de su instrumento
+    bool haySonidos (int pista) const;                          // y de las librerías escogidas
     sonidos::Sonido sonidoDePista (int pista) const;            // sin nombre = no lo puso el plugin
     juce::String cambiarSonido (int pista, int saltos);         // el siguiente o el anterior
     juce::String escogerSonido (int pista, int indice);
@@ -146,6 +160,7 @@ public:
     std::atomic<int> padTocado { -1 };
     std::atomic<bool> padSuelto { false };      // se tocó uno que no es de ninguna pista
     std::array<std::atomic<int>, motor::numPistas> toques {};   // sube con cada golpe a mano
+    std::atomic<bool> ponerAlAbrir { false };   // picó Nuevos sonidos y faltaba abrir la lista
 
 private:
     using Valor = std::atomic<float>*;
@@ -194,6 +209,7 @@ private:
                 double negrasPorMuestra, int primeraMuestra, int muestras);
     void tocarLibre (juce::MidiBuffer& midi, double ppq, double negrasPorMuestra, int muestras);
     void tocarCancion (juce::MidiBuffer& midi, double negrasPorMuestra, int muestras);
+    void tocarBloque (juce::MidiBuffer& midi, int muestras);
     void tocarEnStop (juce::MidiBuffer& midi, int muestras);
     int pistaDePad (const juce::MidiMessage& mensaje);
     void golpear (juce::MidiBuffer& midi, int pista, float fuerza, int patron, double tiempo, int muestra);
@@ -201,6 +217,7 @@ private:
     void apagarTodo (juce::MidiBuffer& midi, int muestra);
     void detener (juce::MidiBuffer& midi);
     void mandarOrdenes (juce::MidiBuffer& midi, int muestras);
+    void prenderOrdenes (juce::MidiBuffer& midi);
     void tocarPruebas (juce::MidiBuffer& midi, int primeraMuestra, int muestras);
     void callarPruebas (juce::MidiBuffer& midi);
 
@@ -212,6 +229,7 @@ private:
     std::array<std::atomic<int>, motor::numPistas> ordenes {};      // lugar en la lista; -1 = ninguna
     std::array<std::atomic<bool>, motor::numPistas> pedirPrueba {}; // que se oiga al cambiarlo
     std::atomic<bool> porAbrir { false };
+    std::atomic<bool> estrenando { true };                          // recién puesto, o de la plantilla
     std::atomic<juce::int64> listaEscrita { 0 };                    // hora de su archivo, para reconocerlo
     std::array<std::atomic<int>, motor::numPistas> salidas {};
     std::atomic<bool> pedirSalidas { false };                       // que se las diga todas a Omnisphere
@@ -225,8 +243,8 @@ private:
     juce::CriticalSection candadoNombres;       // de lo que sigue; el hilo de audio no lo toca
     std::array<juce::String, motor::numPistas> nombres;
     std::array<sonidos::Sonido, motor::numPistas> puestos;
-    std::shared_ptr<const sonidos::Lista> listaActual;
-    juce::String libreriaActiva;
+    std::shared_ptr<const sonidos::Lista> listaActual, listaDeAntes;    // la que Omnisphere trae, si falta abrir la nueva
+    juce::StringArray elegidas;
 
     sonidos::Catalogo todosLosSonidos;
     juce::var generos;
@@ -247,7 +265,7 @@ private:
     double desfase = 0.0;           // tiempo del motor = ppq + desfase
     int notaActiva = -1;            // modo Canción
     std::uint32_t tanda = 0;        // sube cada vez que el tiempo vuelve a empezar
-    struct Orden { int lugar = -1, faltan = 0; int canal() const { return sonidos::Lista::primerCanal + lugar / 128; } };
+    struct Orden { int lugar = -1, faltan = 0; bool porPrender = false; int canal() const { return sonidos::Lista::primerCanal + lugar / 128; } };
     std::array<Orden, motor::numPistas> mandadas;
     struct Prueba { int faltan = 0, nota = 60; bool suena = false; };   // faltan: muestras
     std::array<Prueba, motor::numPistas> pruebas;

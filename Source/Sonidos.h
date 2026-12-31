@@ -20,10 +20,12 @@ struct Sonido
     juce::String libreria, nombre;      // tal como los pide Omnisphere: "EL │ Arcade Snare"
     motor::Tipo tipo = motor::Tipo::otro;
     int orden = 0;                      // bajos: los que mejor van con batería, primero; Otro: su grupo
+    juce::StringArray tambien;          // las otras librerías que lo traen: muchos vienen en varias
 
     juce::String corto() const;         // sin el prefijo de su librería
     bool es (const Sonido& otro) const          { return libreria == otro.libreria && nombre == otro.nombre; }
-    bool suenaIgual (const Sonido& otro) const  { return corto().trim() == otro.corto().trim(); }   // muchos vienen en varias librerías
+    bool suenaIgual (const Sonido& otro) const  { return corto().trim() == otro.corto().trim(); }
+    bool vieneEn (const juce::String& cual) const   { return libreria == cual || tambien.contains (cual); }
 };
 
 using Catalogo = std::vector<Sonido>;
@@ -36,13 +38,18 @@ const juce::StringArray& gruposDeOtro();    // voces, teclas, pads... para el me
 // Qué sonido pone cada orden. Las órdenes son las notas de los canales 9 a 16, donde
 // ninguna parte de Omnisphere escucha. Trae también un control por parte que escoge por
 // cuál de las 8 salidas de Omnisphere sale (OUT A a H).
+//
+// Trae los sonidos de todas las librerías, así que escoger otras no obliga a abrir otra
+// lista. Solo las pistas de Otro traen nada más las escogidas: de eso hay 25 mil.
 struct Lista
 {
     static constexpr int primerCanal = 9, lugares = 8 * 128;
     static constexpr int canalDeSalidas = 16, primerControl = 102, numSalidas = 8;
     static constexpr int valorDeSalida (int salida)     { return 16 * salida + 8; }     // a media ranura: aguanta redondeos
 
-    juce::StringArray librerias;
+    juce::StringArray librerias;        // todas; en las listas de antes, las que él escogió
+    juce::StringArray deOtro;           // las que traen algo para las pistas de Otro
+    bool completa = false;              // las de antes solo traen lo de sus librerías
     Tipos tipos {};
     std::array<std::vector<Sonido>, motor::numPistas> pistas;
     int inicio = 0;                     // lugar de la primera orden
@@ -50,15 +57,17 @@ struct Lista
 
     int cuantos() const;
     int lugar (int pista, int indice) const;
+    int buscar (int pista, const Sonido& cual) const;   // o el que suena igual; -1 = no está
+    bool trae (int pista, const juce::String& libreria) const;  // si no, falta hacer otra
     double pausa() const;               // segundos que FL se detiene al abrir el proyecto
     juce::String texto() const;         // el archivo .midiLrn
     juce::ValueTree guardar() const;
     static Lista abrir (const juce::ValueTree& guardada);
 };
 
-// Si la anterior sigue cargada en Omnisphere, las órdenes de la nueva no le dicen
-// nada: ocupan otros lugares mientras quepan las dos.
-Lista armarLista (const Catalogo& catalogo, const juce::StringArray& librerias, const Tipos& tipos, const Lista& anterior);
+// Las librerías escogidas solo cuentan para las pistas de Otro. Si la anterior sigue cargada
+// en Omnisphere, las órdenes de la nueva no le dicen nada mientras quepan las dos.
+Lista armarLista (const Catalogo& catalogo, const juce::StringArray& escogidas, const Tipos& tipos, const Lista& anterior);
 
 juce::File archivoDeLista (const juce::File& omnisphere);
 }
