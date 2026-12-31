@@ -2,7 +2,11 @@
 // guardado para que OchoHost se lo cargue al VST3 compilado.
 #include "../Source/PluginProcessor.h"
 #include "../Source/Puente.h"
+#include "../Source/Arrastre.h"
 #include "../Source/Dibujos.h"
+
+#include <ole2.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 namespace
@@ -2856,6 +2861,205 @@ void probarDondeCae()
     revisar (cae (GetShellWindow()) == Captura::afuera && cae (nullptr) == Captura::afuera, "cuenta otro programa");
 }
 
+juce::AudioBuffer<float> leerWav (const juce::String& ruta)
+{
+    juce::AudioBuffer<float> b;
+    auto entrada = ruta.isEmpty() ? nullptr : juce::File (ruta).createInputStream();
+
+    if (const std::unique_ptr<juce::AudioFormatReader> l (entrada == nullptr ? nullptr : juce::WavAudioFormat().createReaderFor (entrada.release(), true)); l != nullptr)
+    {
+        revisar (l->usesFloatingPointData && juce::exactlyEqual (l->sampleRate, hz), "formato de " + ruta);
+        b.setSize (2, (int) l->lengthInSamples);
+        l->read (&b, 0, b.getNumSamples(), 0, true, true);
+    }
+
+    return b;
+}
+
+// Lo que FL recibe segun donde lo sueltan. En el Channel Rack, una copia con el volumen que le quita.
+void probarArrastre (const juce::File& carpeta)
+{
+    const auto destino = carpeta.getChildFile (juce::String::fromUTF8 ("arrastre, canción"));
+    destino.deleteRecursively();
+    destino.createDirectory();
+    juce::StringArray normales;
+    juce::AudioBuffer<float> original (2, 5000);
+
+    for (int i = 0; i < 2; ++i)
+    {
+        for (int s = 0; s < original.getNumSamples(); ++s)
+            for (int c = 0; c < 2; ++c)
+                original.setSample (c, s, 1.7f * std::sin (0.01f * (float) (s * (i + 1) + 40 * c)));
+
+        const auto archivo = destino.getChildFile (i == 0 ? "Kick limpio.wav" : "Snare limpio.wav");
+        std::unique_ptr<juce::OutputStream> salida = archivo.createOutputStream();
+        juce::WavAudioFormat().createWriterFor (salida, juce::AudioFormatWriterOptions().withSampleRate (hz).withNumChannels (2).withBitsPerSample (32)
+                                                            .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint))
+            ->writeFromAudioSampleBuffer (original, 0, original.getNumSamples());
+        normales.add (archivo.getFullPathName());
+    }
+
+    const auto fuertes = Captura::paraElRack (normales);
+    revisar (fuertes.size() == 2 && fuertes[0] != normales[0] && juce::File (fuertes[1]).getFileName() == "Snare limpio.wav", "copias: " + fuertes.joinIntoString (", "));
+    revisar (Captura::paraElRack (normales) == fuertes && juce::File (fuertes[0]).getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 2, "hace las copias dos veces");
+    const auto uno = leerWav (normales[1]), otro = leerWav (fuertes[1]);
+    float dif = 0.0f;
+
+    for (int s = 0; s < uno.getNumSamples() && s < otro.getNumSamples(); ++s)
+        for (int c = 0; c < 2; ++c)
+            dif = juce::jmax (dif, std::abs (otro.getSample (c, s) * 0.38962335f - uno.getSample (c, s)));
+
+    revisar (uno.getNumSamples() == 5000 && otro.getNumSamples() == 5000 && dif < 1.0e-6f && otro.getMagnitude (0, 5000) > 4.3f, "en el Channel Rack no sonaria igual");
+    revisar (Captura::paraElRack ({ destino.getChildFile ("no existe.wav").getFullPathName() }).size() == 1, "sin el original no regresa lo que habia");
+
+    const VentanaDeFL rack (L"TStepSeqForm"), mixer (L"TFXForm"), playlist (L"TEventEditForm"), fondo (L"TWPControl");
+    HWND debajo = nullptr;
+    auto* datos = arrastre::nuevosDatos ([&] (void* v) { return Captura::dondeCayo (v) == Captura::enElRack ? fuertes : normales; }, [&] { return (void*) debajo; });
+    FORMATETC formato { CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    const auto recibe = [&] (HWND ventana)
+    {
+        debajo = ventana;
+        juce::StringArray lista;
+        STGMEDIUM medio {};
+
+        if (datos->GetData (&formato, &medio) == S_OK)
+        {
+            const auto h = (HDROP) medio.hGlobal;
+
+            for (UINT i = 0, n = DragQueryFileW (h, 0xffffffffu, nullptr, 0); i < n; ++i)
+            {
+                wchar_t nombre[1024] {};
+                DragQueryFileW (h, i, nombre, 1024);
+                lista.add (nombre);
+            }
+
+            ReleaseStgMedium (&medio);
+        }
+
+        return lista;
+    };
+    revisar (recibe (playlist.parte) == normales && recibe (fondo.entera) == normales && recibe (nullptr) == normales, "fuera del Channel Rack no da el original");
+    revisar (recibe (rack.parte) == fuertes && recibe (mixer.entera) == fuertes, "en el Channel Rack no da la copia");
+    revisar (recibe (playlist.entera) == normales, "al regresar al playlist se queda con la copia");
+    revisar (datos->QueryGetData (&formato) == S_OK, "no ofrece archivos");
+    IEnumFORMATETC* formatos = nullptr;
+    FORMATETC primero {};
+    ULONG cuantos = 0;
+    revisar (datos->EnumFormatEtc (DATADIR_GET, &formatos) == S_OK && formatos->Next (1, &primero, &cuantos) == S_OK && primero.cfFormat == CF_HDROP
+             && formatos->Next (1, &primero, &cuantos) == S_FALSE, "no dice que trae archivos");
+    formatos->Release();
+    formato.cfFormat = CF_UNICODETEXT;
+    STGMEDIUM nada {};
+    revisar (datos->GetData (&formato, &nada) == DV_E_FORMATETC, "ofrece texto");
+    void* otra = nullptr;
+    revisar (datos->QueryInterface (__uuidof (IDropSource), &otra) == E_NOINTERFACE && otra == nullptr, "dice que es lo que no es");
+    revisar (datos->AddRef() == 2 && datos->Release() == 1 && datos->Release() == 0, "se queda en la memoria");
+}
+
+// Una ventana que recibe archivos, como las de FL: los pide al entrar y al soltar.
+struct Receptor final : IDropTarget
+{
+    HRESULT STDMETHODCALLTYPE QueryInterface (REFIID id, void** salida) override
+    {
+        const bool es = id == __uuidof (IUnknown) || id == __uuidof (IDropTarget);
+        *salida = es ? this : nullptr;
+        return es ? S_OK : E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override       { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override      { return 1; }
+
+    juce::String leer (IDataObject* datos) const
+    {
+        FORMATETC formato { CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        STGMEDIUM medio {};
+        wchar_t nombre[1024] {};
+
+        if (datos->GetData (&formato, &medio) == S_OK)
+        {
+            DragQueryFileW ((HDROP) medio.hGlobal, 0, nombre, 1024);
+            ReleaseStgMedium (&medio);
+        }
+
+        return nombre;
+    }
+
+    HRESULT STDMETHODCALLTYPE DragEnter (IDataObject* d, DWORD, POINTL, DWORD* e) override      { alEntrar = leer (d); *e = DROPEFFECT_COPY; return S_OK; }
+    HRESULT STDMETHODCALLTYPE DragOver (DWORD, POINTL, DWORD* e) override                       { *e = DROPEFFECT_COPY; return S_OK; }
+    HRESULT STDMETHODCALLTYPE DragLeave() override                                              { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Drop (IDataObject* d, DWORD, POINTL, DWORD* e) override           { alSoltar = leer (d); *e = DROPEFFECT_COPY; return S_OK; }
+
+    juce::String alEntrar, alSoltar;
+};
+
+// A un escritorio escondido no le llega el mouse, y Windows espera a que se mueva: se lo dice a la
+// ventana con la que arrastra, que es de otro hilo de este mismo programa.
+void moverMouse (UINT mensaje, WPARAM botones)
+{
+    for (HWND v = nullptr; (v = FindWindowExW (HWND_MESSAGE, v, L"CLIPBRDWNDCLASS", nullptr)) != nullptr;)
+    {
+        DWORD programa = 0;
+        const auto hilo = GetWindowThreadProcessId (v, &programa);
+
+        if (programa == GetCurrentProcessId() && hilo != GetCurrentThreadId())
+            PostMessageW (v, mensaje, botones, MAKELPARAM (50, 50));
+    }
+}
+
+// El arrastre completo, en su hilo. Solo en un escritorio escondido: sin el boton apretado lo suelta
+// luego luego en lo que haya bajo el mouse, y en la pantalla de Manuel podria ser cualquier cosa.
+void probarHiloDelArrastre()
+{
+    wchar_t escritorio[64] {};
+    GetUserObjectInformationW (GetThreadDesktop (GetCurrentThreadId()), UOI_NAME, escritorio, sizeof (escritorio), nullptr);
+
+    if (juce::String (escritorio) == "Default")
+    {
+        std::cout << "  Aqui no: solo en un escritorio escondido." << std::endl;
+        return;
+    }
+
+    revisar (SUCCEEDED (OleInitialize (nullptr)), "OLE");
+
+    struct Caso { const wchar_t* clase; const char* espero; Captura::Cayo cayo; bool escape; };
+
+    for (const auto& caso : { Caso { L"TStepSeqForm", "C:\\fuerte.wav", Captura::enElRack, false }, { L"TFXForm", "C:\\fuerte.wav", Captura::enElRack, false },
+                              { L"TEventEditForm", "C:\\normal.wav", Captura::enElPlaylist, false }, { L"TWPControl", "C:\\normal.wav", Captura::afuera, false },
+                              { L"TEventEditForm", "C:\\normal.wav", Captura::enElPlaylist, true } })
+    {
+        const auto que = juce::String (caso.clase) + (caso.escape ? ", Escape" : "");
+        const VentanaDeFL ventana (caso.clase);
+        SetWindowPos (ventana.entera, HWND_TOPMOST, -4000, -4000, 12000, 12000, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        Receptor receptor;
+        revisar (RegisterDragDrop (ventana.entera, &receptor) == S_OK, que + ": no se registro");
+        bool aviso = false;
+        void* donde = nullptr;
+        arrastre::empezar ([] (void* v) { return juce::StringArray (Captura::dondeCayo (v) == Captura::enElRack ? "C:\\fuerte.wav" : "C:\\normal.wav"); },
+                           [&] (void* v) { aviso = true; donde = v; });
+
+        for (int i = 0; i < 600 && ! aviso; ++i)
+        {
+            for (MSG m; PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE);)
+                DispatchMessageW (&m);
+
+            if (i % 20 == 10)
+                moverMouse (i < 60 ? WM_MOUSEMOVE : caso.escape ? WM_KEYDOWN : WM_LBUTTONUP, i < 60 ? MK_LBUTTON : caso.escape ? VK_ESCAPE : 0);
+
+            Sleep (5);
+        }
+
+        revisar (aviso, que + ": el arrastre no acaba");
+        // Windows puede soltarlo antes de que le llegue el Escape, porque aqui no hay boton apretado.
+        const bool cancelo = caso.escape && receptor.alSoltar.isEmpty();
+        revisar (receptor.alEntrar == caso.espero && (cancelo || receptor.alSoltar == caso.espero),
+                 que + ": recibio [" + receptor.alEntrar + "] y [" + receptor.alSoltar + "]");
+        revisar ((donde == nullptr) == cancelo && Captura::dondeCayo (donde) == (cancelo ? Captura::afuera : caso.cayo), que + ": no supo donde cayo");
+        RevokeDragDrop (ventana.entera);
+    }
+
+    OleUninitialize();
+}
+
 void probarAudio (const juce::File& carpeta)
 {
     constexpr auto compas = (juce::int64) Mezclador::compas;
@@ -2977,19 +3181,7 @@ void probarAudio (const juce::File& carpeta)
         revisar (todas.size() == 2 && juce::File (todas[0]).getFileName() == "Kick limpio.wav" && juce::File (todas[1]).getFileName() == "Snare limpio.wav",
                  "archivos de todas: " + todas.joinIntoString (", "));
         revisar (ocho.captura.archivosDeTodas (0) == todas, "los escribe dos veces");
-        const auto leer = [] (const juce::String& ruta)
-        {
-            juce::WavAudioFormat wav;
-            juce::AudioBuffer<float> b;
-            if (const std::unique_ptr<juce::AudioFormatReader> l (wav.createReaderFor (juce::File (ruta).createInputStream().release(), true)); l != nullptr)
-            {
-                revisar (l->usesFloatingPointData && juce::exactlyEqual (l->sampleRate, hz), "formato del archivo");
-                b.setSize (2, (int) l->lengthInSamples);
-                l->read (&b, 0, b.getNumSamples(), 0, true, true);
-            }
-            return b;
-        };
-        const auto snareLeido = leer (todas[1]), junto = leer (ocho.captura.archivoDeTodoJunto (0)[0]);
+        const auto snareLeido = leerWav (todas[1]), junto = leerWav (ocho.captura.archivoDeTodoJunto (0)[0]);
         int distintas = 0, malSumadas = 0;
         for (int s = 0; s < 2 * compas; ++s)
         {
@@ -3067,6 +3259,33 @@ void probarAudio (const juce::File& carpeta)
         revisar (copia->conectado() && ocho.captura.hayPuente (2, 0), "la copia no encuentra lugar");
     }
 
+    // Uno en cada canal y ademas el del Master: con efectos, un audio por pista; limpio, uno por canal.
+    {
+        OchoProcessor ocho;
+        ocho.captura.carpeta = destino;
+        Mezclador fl (ocho);
+        fl.agregar ("Kick");
+        fl.agregar ("Snare");
+        fl.agregar ("Kick");
+        auto& master = fl.agregar ("Master");
+        revisar (master.cualPunto() == compartido::enElMaster && ocho.captura.deUnaEnUna(), "con el del Master no van de una en una");
+        for (const int pista : { 0, 2 })
+            ocho.patrones[0].escribir (pista, 0, { true, 100, 100, motor::Redoble::ninguno });
+        ocho.patrones[0].numPasos = 16;
+        ocho.capturar();
+        fl.darPlay();
+        fl.correr (20 * compas);
+        revisar (ocho.captura.comoVa() == Captura::fallo && ocho.captura.seColoOtro(), "no nota que el Master suena siempre");
+        ocho.capturar();
+        fl.correr (60 * compas);
+        revisar (ocho.captura.comoVa() == Captura::lista && ! ocho.captura.seColoOtro(), "no acabo: " + ocho.captura.porQueFallo());
+        const auto nombre = [&] (int i, int punto) { return ocho.captura.pista (i, punto).nombre; };
+        revisar (nombre (0, 0) == "Kick" && nombre (1, 0) == "Snare" && ! ocho.captura.pista (2, 0).hay(), "limpios: " + nombre (0, 0) + ", " + nombre (1, 0));
+        revisar (nombre (0, 1) == ocho.nombreDePista (0) && nombre (2, 1) == ocho.nombreDePista (2) && ! ocho.captura.pista (1, 1).hay(),
+                 "con efectos: " + nombre (0, 1) + ", " + nombre (2, 1));
+        fl.darStop();
+    }
+
     // Al abrir un proyecto cada uno regresa al suyo, sin importar el orden.
     {
         juce::MemoryBlock estados[2];
@@ -3121,6 +3340,11 @@ void probarBus (const juce::File& carpeta)
     for (int i = 0; i < numPistas; ++i)
         poner (ocho, OchoProcessor::id ("dinamica", i).toRawUTF8(), 0.0f);
 
+    // Lo que le hacen los buses antes de llegar al Master: aqui, bajarle a la mitad. Y lo que toca otro canal.
+    constexpr float porLosBuses = 0.5f;
+    PuenteProcessor* delMaster = nullptr;
+    float otroCanal = 0.0f;
+
     juce::Random azar { 5 };
     juce::int64 reloj = 0;
     std::array<juce::int64, 8> ultimo;
@@ -3157,6 +3381,16 @@ void probarBus (const juce::File& carpeta)
 
             juce::MidiBuffer nada;
             puente.processBlock (b, nada);
+
+            if (delMaster != nullptr)
+            {
+                for (int c = 0; c < 2; ++c)
+                    for (int s = 0; s < n; ++s)
+                        b.setSample (c, s, porLosBuses * b.getSample (c, s) + otroCanal * std::sin (0.05f * (float) (reloj + s)));
+
+                delMaster->processBlock (b, nada);
+            }
+
             ocho.atenderCaptura();
             reloj += n;
         }
@@ -3165,7 +3399,7 @@ void probarBus (const juce::File& carpeta)
     const auto nunca = [] { return false; };
 
     // Lo que debe traer: sus golpes, con la cola de los de la vuelta anterior.
-    const auto malas = [&] (const juce::AudioBuffer<float>& sonido, int pasos, const std::vector<int>& cuales)
+    const auto malas = [&] (const juce::AudioBuffer<float>& sonido, int pasos, const std::vector<int>& cuales, float porCuanto = 1.0f)
     {
         const int vuelta = pasos * compas / 16;
         int mal = sonido.getNumSamples() == vuelta ? 0 : 1000000;
@@ -3181,7 +3415,7 @@ void probarBus (const juce::File& carpeta)
                         for (const int v : { 0, vuelta })
                             if (const int e = s + v - paso * compas / 16; e >= 0)
                                 edad = juce::jmin (edad, e);
-                espero += volumen (i) * cae (edad);
+                espero += porCuanto * volumen (i) * cae (edad);
             }
             mal += std::abs (sonido.getSample (0, s) - espero) < 0.0005f ? 0 : 1;
         }
@@ -3189,6 +3423,39 @@ void probarBus (const juce::File& carpeta)
     };
 
     revisar (ocho.capturar().isNotEmpty() && ! ocho.captura.enCurso(), "captura un patron vacio");
+
+    // Abre en Con efectos y dice que falta el del Master. Si aun asi captura con el del bus, se pasa a
+    // Limpio: si no, parece que no esta grabando.
+    {
+        ocho.patrones[0].escribir (0, 0, { true, 100, 100, motor::Redoble::ninguno });
+        ocho.dejarDeEstrenar();
+        const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+        juce::Component* panel = nullptr;
+
+        for (auto* hijo : ventana->getChildComponent (0)->getChildren())
+        {
+            if (hijo->getComponentID() == "panelDeAudio")
+                panel = hijo;
+
+            if (auto* boton = dynamic_cast<juce::Button*> (hijo); boton != nullptr && hijo->getComponentID() == "audio")
+                boton->onClick();
+        }
+
+        const auto boton = [&] (const juce::String& texto) -> juce::Button&
+        {
+            for (auto* hijo : panel->getChildren())
+                if (auto* b = dynamic_cast<juce::Button*> (hijo); b != nullptr && b->getButtonText() == texto)
+                    return *b;
+
+            throw std::runtime_error (("no hay boton " + texto).toStdString());
+        };
+        revisar (boton ("Con efectos").getToggleState() && ! boton ("Limpio").getToggleState(), "no abre en Con efectos");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("audio-falta-master.png"));
+        boton ("Capturar").onClick();
+        revisar (ocho.captura.enCurso() && boton ("Limpio").getToggleState(), "no se ve lo que graba");
+        boton ("Cancelar").onClick();
+        revisar (! ocho.captura.enCurso() && boton ("Limpio").getToggleState(), "no cancela");
+    }
 
     for (const int pasos : { 16, 32, 64 })
     {
@@ -3280,6 +3547,104 @@ void probarBus (const juce::File& carpeta)
     ocho.captura.cancelar();
     revisar (ocho.captura.solo() == -1 && ocho.captura.avance().isEmpty(), "cancelar la deja sola");
 
+    // Con otro en el Master, los audios con efectos son los suyos y los limpios siguen siendo los del bus.
+    {
+        PuenteProcessor enMaster;
+        enMaster.setPlayHead (&cabezal);
+        enMaster.setRateAndBufferSizeDetails (hz, 2048);
+        suyo.name = juce::String ("Master");
+        enMaster.updateTrackProperties (suyo);
+        enMaster.acomodarse();
+        revisar (enMaster.conectado() && enMaster.cualPunto() == compartido::enElMaster && ocho.captura.hayMaster() && ocho.captura.deUnaEnUna()
+                 && ocho.captura.hayPuentes (compartido::conEfectos), "no reconoce el Master");
+        delMaster = &enMaster;
+
+        // Suena otro canal: lo dice antes de grabar nada, y a la segunda le cree.
+        otroCanal = 0.05f;
+        cabezal.tocando = true;
+        sonaron.clear();
+        ocho.capturar();
+        correr (compas, nunca);
+        revisar (ocho.captura.avance().startsWith ("el silencio, 1 de 4"), "no empieza callado: " + ocho.captura.avance());
+        sonaron.clear();
+        correr ((juce::int64) 100 * compas, acabo);
+        revisar (sonaron.empty() && ocho.captura.comoVa() == Captura::fallo && ocho.captura.porQueFallo().contains ("algo") && ocho.captura.solo() == -1,
+                 "no nota que suena otro canal: " + ocho.captura.porQueFallo());
+        fotoDeAudio (ocho, carpeta.getChildFile ("audio-suena-otro.png"));
+        ocho.capturar();
+        correr (compas, nunca);
+        revisar (ocho.captura.avance().startsWith (ocho.nombreDePista (0) + ", 1 de 3"), "a la segunda no le cree: " + ocho.captura.avance());
+        ocho.captura.cancelar();
+
+        // Ya nadie mas suena.
+        otroCanal = 0.0f;
+        for (const bool deNuevo : { false, true })
+        {
+            const juce::String que = deNuevo ? "Master, otra vez: " : "Master: ";
+            revisar (ocho.capturar().isEmpty(), que + "no empieza");
+            correr (compas, nunca);
+            revisar (ocho.captura.avance().startsWith (deNuevo ? juce::String ("el silencio, 1 de 4") : ocho.nombreDePista (0)), que + ocho.captura.avance());
+            correr ((juce::int64) 100 * compas, acabo);
+            revisar (ocho.captura.comoVa() == Captura::lista, que + "no acabo: " + ocho.captura.porQueFallo());
+
+            for (const int i : { 0, 3 })
+            {
+                revisar (malas (ocho.captura.pista (i, 0).sonido, 32, { i }) == 0, que + "el limpio no es el del bus");
+                revisar (malas (ocho.captura.pista (i, 1).sonido, 32, { i }, porLosBuses) == 0 && ocho.captura.pista (i, 1).nombre == ocho.nombreDePista (i),
+                         que + "el que trae efectos no es el del Master");
+            }
+            revisar (! ocho.captura.pista (1, 0).hay() && ! ocho.captura.pista (1, 1).hay(), que + "pistas de mas");
+            revisar (malas (leerWav (ocho.captura.archivoDeTodoJunto (0)[0]), 32, { 0, 3 }) == 0
+                     && malas (leerWav (ocho.captura.archivoDeTodoJunto (1)[0]), 32, { 0, 3 }, porLosBuses) == 0, que + "todo junto");
+        }
+        fotoDeAudio (ocho, carpeta.getChildFile ("audio-master.png"));
+        cabezal.tocando = false;
+        correr (5000, nunca);
+        delMaster = nullptr;
+
+        // Uno de mas en el Master se queda esperando. Una copia que cae en otro canal deja de ser el del Master.
+        PuenteProcessor deMas, copia;
+        deMas.updateTrackProperties (suyo);
+        deMas.acomodarse();
+        revisar (! deMas.conectado() && deMas.sobra() && ! enMaster.sobra() && ocho.captura.hayMaster(), "dos en el Master");
+        const std::unique_ptr<juce::AudioProcessorEditor> ventana (enMaster.createEditor()), ventanaDeMas (deMas.createEditor());
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("puente-master.png"));
+        guardarFoto (ventanaDeMas->createComponentSnapshot (ventanaDeMas->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("puente-de-mas.png"));
+        juce::MemoryBlock estado;
+        enMaster.getStateInformation (estado);
+        copia.setStateInformation (estado.getData(), (int) estado.getSize());
+        suyo.name = juce::String ("Voz");
+        copia.updateTrackProperties (suyo);
+        for (int i = 0; i < 30; ++i)
+            copia.acomodarse();
+        revisar (copia.conectado() && copia.cualPunto() == compartido::limpio, "la copia sigue creyendo que es el del Master");
+        for (int i = 0; i < 30; ++i)
+            deMas.acomodarse();
+        revisar (! deMas.conectado(), "el que sobra toma el lugar de un canal");
+    }
+    revisar (! ocho.captura.hayMaster() && ocho.captura.deUnaEnUna(), "sigue contando el del Master");
+
+    // El nombre del canal llega tarde: escoge otra vez, menos si el ya escogio a mano.
+    for (const juce::String canal : { "Master", "BATERIA", "Voz" })
+        for (const bool aMano : { false, true })
+        {
+            const auto que = "nombre tarde, " + canal + (aMano ? ", a mano: " : ": ");
+            PuenteProcessor nuevo;
+            for (int i = 0; i < 10; ++i)
+                nuevo.acomodarse();
+            revisar (nuevo.conectado() && nuevo.cualPunto() == compartido::limpio, que + "sin nombre no toma lugar");
+            if (aMano)
+                nuevo.ponerPunto (compartido::limpio);
+            suyo.name = canal;
+            nuevo.updateTrackProperties (suyo);
+            nuevo.acomodarse();
+            nuevo.acomodarse();
+            revisar (nuevo.conectado() && nuevo.cualPunto() == (aMano || canal == "Voz" ? (int) compartido::limpio
+                                                                : canal == "Master"     ? (int) compartido::enElMaster : (int) compartido::conEfectos),
+                     que + "quedo en " + juce::String (nuevo.cualPunto()));
+        }
+    suyo.name = juce::String ("BATERIA");
+
     // Antes y despues de los efectos del mismo bus sigue siendo uno; en otro canal ya no.
     PuenteProcessor despues, otro;
     despues.updateTrackProperties (suyo);
@@ -3293,13 +3658,20 @@ void probarBus (const juce::File& carpeta)
     puente.setPlayHead (nullptr);
 }
 
-// Con un segundo argumento, de 1 a 6, corre solo esa parte: asi se corren todas a la vez.
+// Con un segundo argumento, de 1 a 6, corre solo esa parte: asi se corren todas a la vez. La 7 es el
+// arrastre de verdad y solo corre en un escritorio escondido.
 int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce_;
     const auto carpeta = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? juce::String::fromUTF8 (argv[1]) : juce::String ("."));
     carpeta.createDirectory();
     const int parte = argc > 2 ? juce::String (argv[2]).getIntValue() : 0;
+
+    if (parte == 7)
+    {
+        std::cout << "Arrastre de verdad" << std::endl;
+        probarHiloDelArrastre();
+    }
 
     if (parte == 0 || parte == 1)
     {
@@ -3353,6 +3725,7 @@ int main (int argc, char* argv[])
     {
         std::cout << "Audio al playlist" << std::endl;
         probarDondeCae();
+        probarArrastre (carpeta);
         probarAudio (carpeta);
         std::cout << "Audio con uno solo en el bus" << std::endl;
         probarBus (carpeta);

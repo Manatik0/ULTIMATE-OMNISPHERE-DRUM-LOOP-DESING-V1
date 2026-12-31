@@ -1,5 +1,6 @@
 #include "Captura.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cwchar>
 
@@ -9,14 +10,40 @@ constexpr double segundosQueCaben = 30.0;       // 4 compases a 32 bpm
 constexpr double margen = 0.25;                 // negras
 constexpr juce::uint32 esperaALosDemas = 1000;  // ms
 constexpr double segundosDeCola = 3.0;          // para que se apague la pista anterior
+constexpr float silencio = 0.01f;               // -40 dB
 constexpr const char* seCorto = "FL brincó o cambió de tempo mientras capturaba. Pica Capturar otra vez.";
+
+// FL pone los samplers del Channel Rack al 78 % de volumen y los clips del playlist al 100 %. Medido
+// en FL Studio 2026: tocan el mismo archivo, muestra por muestra, 8.19 dB más bajo.
+constexpr float loQueQuitaElRack = 0.38962335f;
+
+// Con decimales: lo que pasa de 0 dB no se recorta.
+bool escribir (const juce::AudioBuffer<float>& sonido, double hz, const juce::File& archivo)
+{
+    archivo.getParentDirectory().createDirectory();
+    std::unique_ptr<juce::OutputStream> salida = archivo.createOutputStream();
+
+    if (salida == nullptr)
+        return false;
+
+    const auto escritor = juce::WavAudioFormat().createWriterFor (salida, juce::AudioFormatWriterOptions()
+                                                                              .withSampleRate (hz)
+                                                                              .withNumChannels (2)
+                                                                              .withBitsPerSample (32)
+                                                                              .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    return escritor != nullptr && escritor->writeFromAudioSampleBuffer (sonido, 0, sonido.getNumSamples());
+}
 }
 
+using compartido::elMaster;
 using compartido::numCanales;
 using compartido::numLugares;
 
 bool Captura::deUnaEnUna() const
 {
+    if (hayMaster())
+        return true;
+
     int canales = 0;
 
     for (int i = 0; i < numCanales; ++i)
@@ -58,7 +85,7 @@ void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos)
 
     if (quienes == 0)
     {
-        fallar ("Falta Omni Drum Audio en tu bus de baterías, en el Mixer.");
+        fallar ("Falta Omni Drum Audio: pon uno en el Master del Mixer, en la primera ranura.");
         return;
     }
 
@@ -73,6 +100,7 @@ void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos)
     turnos = std::move (cuales);
     turno = 0;
     intentos = 0;
+    muestrasPorVuelta = 0;
     porTurno = {};
     mezclaPorTurno = {};
     patronDeTurnos = patron;
@@ -253,7 +281,7 @@ bool Captura::atender (juce::uint32 ahora)
 
 void Captura::recoger (std::uint32_t orden)
 {
-    std::array<Pista, numLugares> nuevas;
+    Lugares nuevas;
     bool cortada = false, larga = false;
 
     for (int i = 0; i < numLugares; ++i)
@@ -295,7 +323,7 @@ void Captura::recoger (std::uint32_t orden)
         return;
     }
 
-    pistas = std::move (nuevas);
+    std::move (nuevas.begin(), nuevas.begin() + elMaster, pistas.begin());
     mezcla = {};
     quedoLista();
 }
@@ -306,7 +334,7 @@ void Captura::otraVez()
     estado = esperando;
 }
 
-void Captura::recogerTurno (std::array<Pista, numLugares>& nuevas, bool cortada)
+void Captura::recogerTurno (Lugares& nuevas, bool cortada)
 {
     // Son muchas vueltas: por un brinco se repite esta y no se pierden las demás.
     if (cortada)
@@ -320,6 +348,13 @@ void Captura::recogerTurno (std::array<Pista, numLugares>& nuevas, bool cortada)
     }
 
     const auto& t = turnos[turno];
+    const auto quienes = participan.load();
+    const bool conMaster = (quienes >> elMaster & 1u) != 0;
+    int limpios = 0;
+
+    for (int i = 0; i < numCanales; ++i)
+        limpios += (int) (quienes >> i & 1u);
+
     std::uint32_t contestaron = 0;
 
     for (int i = 0; i < numLugares; ++i)
@@ -330,17 +365,47 @@ void Captura::recogerTurno (std::array<Pista, numLugares>& nuevas, bool cortada)
             continue;
 
         contestaron |= 1u << i;
-        p.nombre = t.nombre;
-        const int punto = i / numCanales;
-        const auto& primera = turnos.front().pista < 0 ? mezclaPorTurno[(size_t) punto]
-                                                       : porTurno[(size_t) (punto * numCanales + turnos.front().pista)];
 
-        if (primera.hay() && primera.sonido.getNumSamples() != p.sonido.getNumSamples())
+        if (muestrasPorVuelta == 0)
+            muestrasPorVuelta = p.sonido.getNumSamples();
+
+        if (p.sonido.getNumSamples() != muestrasPorVuelta)
         {
             fallar (seCorto);       // cambió el tempo entre una y otra
             return;
         }
 
+        // Con la batería callada, lo que suene en el Master se metería en todos los audios. Solo la
+        // segunda mitad de la vuelta: en la primera puede quedar cola.
+        if (t.pista == ninguna)
+        {
+            const int mitad = muestrasPorVuelta / 2;
+
+            if (i == elMaster && p.sonido.getMagnitude (mitad, muestrasPorVuelta - mitad) > silencio)
+            {
+                otroSuena = true;
+                fallar ("Suena algo más que tu batería: otro canal o el metrónomo. Cállalo y captura otra vez.");
+                return;
+            }
+
+            continue;
+        }
+
+        const int punto = i == elMaster ? (int) compartido::conEfectos : i / numCanales;
+
+        if (conMaster && punto == compartido::conEfectos && i != elMaster)
+            continue;               // esos no traen los efectos de los buses
+
+        // Con uno en cada canal, los limpios salen todos en la última vuelta.
+        if (limpios > 1 && punto == compartido::limpio)
+        {
+            if (turno + 1 == turnos.size())
+                porTurno[(size_t) i] = std::move (p);
+
+            continue;
+        }
+
+        p.nombre = t.nombre;
         (t.pista < 0 ? mezclaPorTurno[(size_t) punto] : porTurno[(size_t) (punto * numCanales + t.pista)]) = std::move (p);
     }
 
@@ -364,6 +429,7 @@ void Captura::recogerTurno (std::array<Pista, numLugares>& nuevas, bool cortada)
 void Captura::quedoLista()
 {
     juntos = {};
+    otroSuena = false;
     carpetaDeEsta = carpeta.getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S"), {}, true);
     cancelar();
     estado = lista;
@@ -382,7 +448,7 @@ juce::String Captura::avance() const
 //==============================================================================
 bool Captura::hayPuente (int canal, int punto) const
 {
-    return memoria.sirve() && memoria.todo->lugares[punto * numCanales + canal].dueno.load() != 0;
+    return ocupado (punto * numCanales + canal);
 }
 
 bool Captura::hayPuentes (int punto) const
@@ -391,7 +457,7 @@ bool Captura::hayPuentes (int punto) const
         if (hayPuente (i, punto))
             return true;
 
-    return false;
+    return punto == compartido::conEfectos && hayMaster();
 }
 
 juce::String Captura::nombreDelCanal (int canal) const
@@ -413,13 +479,6 @@ bool Captura::sePuedeArrastrar (int punto) const
     return false;
 }
 
-void* Captura::ventanaDelMouse()
-{
-    const bool apretado = (GetAsyncKeyState (VK_LBUTTON) & 0x8000) != 0 || (GetAsyncKeyState (VK_RBUTTON) & 0x8000) != 0;
-    POINT punto {};
-    return apretado && GetCursorPos (&punto) ? WindowFromPoint (punto) : nullptr;
-}
-
 // FL les llama así por dentro. Lo que está bajo el mouse casi siempre es una parte de ellas.
 Captura::Cayo Captura::dondeCayo (void* ventana)
 {
@@ -438,21 +497,38 @@ Captura::Cayo Captura::dondeCayo (void* ventana)
     return afuera;
 }
 
-// Con decimales: lo que pasa de 0 dB no se recorta.
-bool Captura::escribir (const juce::AudioBuffer<float>& sonido, const juce::File& archivo) const
+juce::StringArray Captura::paraElRack (const juce::StringArray& archivos)
 {
-    archivo.getParentDirectory().createDirectory();
-    std::unique_ptr<juce::OutputStream> salida = archivo.createOutputStream();
+    juce::StringArray fuertes;
 
-    if (salida == nullptr)
-        return false;
+    for (const auto& ruta : archivos)
+    {
+        const juce::File original (ruta);
+        const auto copia = original.getSiblingFile ("Para el Channel Rack").getChildFile (original.getFileName());
 
-    const auto escritor = juce::WavAudioFormat().createWriterFor (salida, juce::AudioFormatWriterOptions()
-                                                                              .withSampleRate (hz)
-                                                                              .withNumChannels (2)
-                                                                              .withBitsPerSample (32)
-                                                                              .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
-    return escritor != nullptr && escritor->writeFromAudioSampleBuffer (sonido, 0, sonido.getNumSamples());
+        if (! copia.existsAsFile())
+        {
+            auto entrada = original.createInputStream();
+            const std::unique_ptr<juce::AudioFormatReader> lector (entrada == nullptr ? nullptr : juce::WavAudioFormat().createReaderFor (entrada.release(), true));
+
+            if (lector == nullptr)
+                return archivos;
+
+            juce::AudioBuffer<float> sonido (2, (int) lector->lengthInSamples);
+            lector->read (&sonido, 0, sonido.getNumSamples(), 0, true, true);
+            sonido.applyGain (1.0f / loQueQuitaElRack);
+
+            if (! escribir (sonido, lector->sampleRate, copia))
+            {
+                copia.deleteFile();
+                return archivos;
+            }
+        }
+
+        fuertes.add (copia.getFullPathName());
+    }
+
+    return fuertes;
 }
 
 juce::StringArray Captura::archivoDe (int canal, int punto)
@@ -467,7 +543,7 @@ juce::StringArray Captura::archivoDe (int canal, int punto)
         const auto nombre = juce::File::createLegalFileName (p.nombre + (punto == compartido::limpio ? " limpio" : " con efectos"));
         const auto archivo = carpetaDeEsta.getNonexistentChildFile (nombre, ".wav", true);
 
-        if (! escribir (p.sonido, archivo))
+        if (! escribir (p.sonido, hz, archivo))
         {
             archivo.deleteFile();
             return {};
@@ -525,7 +601,7 @@ juce::StringArray Captura::archivoDeTodoJunto (int punto)
 
         const auto nuevo = carpetaDeEsta.getChildFile (punto == compartido::limpio ? "Todo junto limpio.wav" : "Todo junto con efectos.wav");
 
-        if (! escribir (suma, nuevo))
+        if (! escribir (suma, hz, nuevo))
         {
             nuevo.deleteFile();
             return {};

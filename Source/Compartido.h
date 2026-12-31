@@ -16,8 +16,11 @@
 namespace compartido
 {
 constexpr int numCanales = 8;
-enum Punto { limpio, conEfectos, numPuntos };           // antes o después de los efectos del canal
-constexpr int numLugares = numCanales * numPuntos;
+// Antes o después de los efectos del canal. El del Master oye lo que sale al final, con los efectos
+// de todos los buses, y es uno solo.
+enum Punto { limpio, conEfectos, numPuntos, enElMaster = numPuntos };
+constexpr int elMaster = numCanales * enElMaster;
+constexpr int numLugares = elMaster + 1;
 constexpr int muestrasMaximas = 1 << 21;
 constexpr double negrasPorCompas = 4.0;
 
@@ -49,7 +52,7 @@ class Memoria
 public:
     Memoria()
     {
-        const auto nombre = L"Local\\OmniDrumAudio-1-" + std::to_wstring (GetCurrentProcessId());
+        const auto nombre = L"Local\\OmniDrumAudio-2-" + std::to_wstring (GetCurrentProcessId());
         todo = static_cast<Todo*> (abrir (nombre, sizeof (Todo), 0, mapaDeTodo));
         // Del audio solo se reserva el lugar; la memoria se aparta al capturar.
         audio = static_cast<float*> (abrir (nombre + L"-audio", bytesPorCanal * 2 * numLugares, SEC_RESERVE, mapaDeAudio));

@@ -145,16 +145,18 @@ public:
     {
         if (const auto xml = getXmlFromBinary (datos, largo); xml != nullptr && xml->hasTagName ("OmniDrumAudio"))
         {
-            punto = juce::jlimit (0, compartido::numPuntos - 1, xml->getIntAttribute ("punto"));
+            punto = juce::jlimit (0, (int) compartido::enElMaster, xml->getIntAttribute ("punto"));
             numero = juce::jlimit (-1, compartido::numCanales - 1, xml->getIntAttribute ("numero", -1));
             intentos = 0;
+            aCiegas = false;
         }
     }
 
     // --- Para la ventana ---
-    void ponerPunto (int cual)      { punto = cual; intentos = 0; avisar(); }
+    void ponerPunto (int cual)      { punto = cual; intentos = 0; aCiegas = false; avisar(); }
     int cualPunto() const           { return punto; }
     bool conectado() const          { return mio >= 0; }
+    bool sobra() const              { return punto == compartido::enElMaster && memoria.sirve() && ocupado (compartido::elMaster); }
     juce::String canal() const
     {
         const juce::ScopedLock candado (candadoNombre);
@@ -166,11 +168,16 @@ public:
         if (! memoria.sirve())
             return;
 
-        // Uno nuevo espera tantito a que FL le diga su canal.
-        if (numero < 0 && (canal().isNotEmpty() || ++espera > 5))
+        // Uno nuevo espera tantito a que FL le diga su canal. Si el nombre llega después, escoge otra vez.
+        if (const bool hayNombre = canal().isNotEmpty();
+            punto != compartido::enElMaster && (numero < 0 ? hayNombre || ++espera > 5 : hayNombre && aCiegas))
+        {
+            aCiegas = ! hayNombre;
             escoger();
+        }
 
-        if (const int quiero = numero < 0 ? -1 : punto * compartido::numCanales + numero; quiero != mio)
+        if (const int quiero = punto == compartido::enElMaster ? compartido::elMaster
+                                               : numero < 0 ? -1 : punto * compartido::numCanales + numero; quiero != mio)
         {
             soltar();
 
@@ -191,10 +198,18 @@ private:
     void avisar()                   { updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
     bool ocupado (int i) const      { return i != mio && memoria.todo->lugares[i].dueno.load() != 0; }
 
-    // Si en su canal ya hay uno, este es el de después de los efectos. Si no, el primero libre.
+    // En el Master va el que lo oye todo. Si en su canal ya hay uno, este es el de después de los
+    // efectos. Si no, el primero libre.
     void escoger()
     {
         const auto suyo = canal();
+
+        if (suyo.containsIgnoreCase ("master"))
+        {
+            punto = (int) compartido::enElMaster;
+            avisar();
+            return;
+        }
 
         for (int i = 0; i < compartido::numCanales && suyo.isNotEmpty(); ++i)
             if (ocupado (i) && ! ocupado (i + compartido::numCanales)
@@ -210,6 +225,10 @@ private:
             if (! ocupado (i) && ! ocupado (i + compartido::numCanales))
             {
                 numero = i;
+
+                if (punto == compartido::enElMaster)        // copia del que está en el Master
+                    punto = (int) compartido::limpio;
+
                 avisar();
                 return;
             }
@@ -240,6 +259,7 @@ private:
     std::uint32_t yo = 0;
     std::atomic<int> numero { -1 }, punto { 0 }, mio { -1 };
     std::atomic<int> intentos { 0 };
+    std::atomic<bool> aCiegas { false };        // tomó lugar sin saber en qué canal está
     int espera = 0;
     juce::CriticalSection candadoNombre;        // el hilo de audio no lo toca
     juce::String nombre;
@@ -260,10 +280,10 @@ public:
     {
         setOpaque (true);
 
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 3; ++i)
         {
             auto& boton = puntos[i];
-            boton.setButtonText (i == 0 ? "Limpio" : "Con efectos");
+            boton.setButtonText (i == compartido::limpio ? "Limpio" : i == compartido::conEfectos ? "Con efectos" : "Master");
             boton.setColour (juce::TextButton::buttonColourId, juce::Colour { 0xff242734 });
             boton.setColour (juce::TextButton::buttonOnColourId, juce::Colour { 0xffffb547 });
             boton.setColour (juce::TextButton::textColourOffId, juce::Colour { 0xffeceef5 });
@@ -286,8 +306,8 @@ public:
 
     void resized() override
     {
-        puntos[0].setBounds (16, 58, 158, 34);
-        puntos[1].setBounds (186, 58, 158, 34);
+        for (int i = 0; i < 3; ++i)
+            puntos[i].setBounds (16 + i * 112, 58, 104, 34);
     }
 
     void paint (juce::Graphics& g) override
@@ -300,8 +320,9 @@ public:
         g.setFont (letra (14.0f, false));
         g.setColour (juce::Colour { 0xff8d94ab });
         g.drawText (linea, 16, 31, 328, 20, juce::Justification::centredLeft);
-        g.drawFittedText (juce::String::fromUTF8 (puente.cualPunto() == 0 ? "Ponlo en la primera ranura, antes de tus efectos."
-                                                                          : "Ponlo en la última ranura, después de tus efectos."),
+        g.drawFittedText (juce::String::fromUTF8 (puente.cualPunto() == compartido::limpio     ? "Ponlo en la primera ranura, antes de tus efectos."
+                                                : puente.cualPunto() == compartido::conEfectos ? "Ponlo en la última ranura, después de tus efectos."
+                                                                                               : "Ponlo en la primera ranura del Master: graba tu batería como la oyes, con los efectos de todos tus buses."),
                           16, 100, 328, 40, juce::Justification::topLeft, 2);
     }
 
@@ -309,16 +330,17 @@ private:
     void timerCallback() override
     {
         const auto canal = puente.canal();
-        linea = ! puente.conectado() ? juce::String ("Conectando...") : canal.isEmpty() ? juce::String ("Conectado") : "Canal: " + canal;
+        linea = puente.conectado() ? (canal.isEmpty() ? juce::String ("Conectado") : "Canal: " + canal)
+              : puente.sobra() ? juce::String ("Ya hay otro en el Master: quita este.") : juce::String ("Conectando...");
 
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 3; ++i)
             puntos[i].setToggleState (i == puente.cualPunto(), juce::dontSendNotification);
 
         repaint();
     }
 
     PuenteProcessor& puente;
-    juce::TextButton puntos[2];
+    juce::TextButton puntos[3];
     juce::String linea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PuenteEditor)

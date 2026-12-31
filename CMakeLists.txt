@@ -22,6 +22,7 @@ juce_add_plugin(Ocho
 target_sources(Ocho PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/Arrastre.cpp
     Source/Captura.cpp
     Source/Sonidos.cpp)
 

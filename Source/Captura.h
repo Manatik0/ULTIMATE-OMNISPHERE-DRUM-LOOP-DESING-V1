@@ -31,12 +31,19 @@ public:
     // demás, también el fondo de FL, donde no pone nada.
     enum Cayo { afuera, enElPlaylist, enElRack };
     static Cayo dondeCayo (void* ventana);
-    static void* ventanaDelMouse();             // nada, si ya no hay un botón apretado
+
+    // Copias con el volumen que FL les quita ahí, para que suenen igual que en el playlist. Las
+    // escribe si todavía no están. Se puede llamar desde cualquier hilo.
+    static juce::StringArray paraElRack (const juce::StringArray& archivos);
 
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---
-    // Con uno solo en el Mixer, en el bus: se graba una pista a la vez. Con varios, todas juntas.
+    // Con uno solo en el Mixer, en el bus o en el Master: se graba una pista a la vez. Con varios,
+    // todas juntas. Si hay uno en el Master, los audios con efectos son los suyos.
+    static constexpr int ninguna = compartido::numCanales;
     struct Turno { int pista; juce::String nombre; };       // pista -1 = todas a la vez
     bool deUnaEnUna() const;
+    bool hayMaster() const                      { return ocupado (compartido::elMaster); }
+    bool seColoOtro() const                     { return otroSuena; }     // ya se le avisó
     void pedir (std::vector<Turno> cuales = {}, int patron = -1, int numPasos = 0);
     void cancelar();
     bool atender (juce::uint32 ahora);          // revisa cómo va; true = cambió algo
@@ -65,24 +72,28 @@ public:
     void parar();                               // Stop
 
 private:
+    using Pistas = std::array<Pista, compartido::elMaster>;         // por punto y pista
+    using Lugares = std::array<Pista, compartido::numLugares>;      // por Omni Drum Audio
+
+    bool ocupado (int lugar) const              { return memoria.sirve() && memoria.todo->lugares[lugar].dueno.load() != 0; }
     bool terminaron (std::uint32_t orden) const;
     void fallar (const char* porQue);
     void recoger (std::uint32_t orden);
-    void recogerTurno (std::array<Pista, compartido::numLugares>& nuevas, bool cortada);
+    void recogerTurno (Lugares& nuevas, bool cortada);
     void otraVez();
     void quedoLista();
-    bool escribir (const juce::AudioBuffer<float>& sonido, const juce::File& archivo) const;
 
     compartido::Memoria memoria;
     std::uint32_t yo = memoria.sirve() ? ++memoria.todo->siguiente : 0;
-    std::array<Pista, compartido::numLugares> pistas;
+    Pistas pistas;
     std::array<Pista, compartido::numPuntos> mezcla;    // la vuelta con todas, si se grabó aparte
     std::array<juce::File, compartido::numPuntos> juntos;
     std::vector<Turno> turnos;
-    std::array<Pista, compartido::numLugares> porTurno;
+    Pistas porTurno;
     std::array<Pista, compartido::numPuntos> mezclaPorTurno;
     size_t turno = 0;
-    int intentos = 0;
+    int intentos = 0, muestrasPorVuelta = 0;
+    bool otroSuena = false;
     juce::File carpetaDeEsta;
     juce::String motivo;
     Estado estado = nada;

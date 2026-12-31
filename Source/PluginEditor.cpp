@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Arrastre.h"
 #include "Dibujos.h"
 
 #include <functional>
@@ -409,8 +410,7 @@ private:
 
 //==============================================================================
 // Captura una vuelta del patrón de cada canal del Mixer y la deja arrastrar al playlist.
-class PanelDeAudio final : public juce::Component,
-                           private juce::Timer
+class PanelDeAudio final : public juce::Component
 {
 public:
     explicit PanelDeAudio (OchoProcessor& o) : ocho (o)
@@ -418,8 +418,8 @@ public:
         for (int i = 0; i < 2; ++i)
         {
             auto& boton = puntos[(size_t) i];
-            boton.setButtonText (i == 0 ? "Limpio" : "Con efectos");
-            boton.onClick = [this, i] { punto = i; actualizar(); };
+            boton.setButtonText (i == compartido::limpio ? "Limpio" : "Con efectos");
+            boton.onClick = [this, i] { punto = i; nota.clear(); actualizar(); };
             addAndMakeVisible (boton);
         }
 
@@ -429,11 +429,16 @@ public:
         capturar.onClick = [this]
         {
             aviso.clear();
+            nota.clear();
 
             if (ocho.captura.enCurso())
                 ocho.captura.cancelar();
             else
                 aviso = ocho.capturar();
+
+            // Que vea lo que se está grabando, aunque no fuera lo que tenía escogido.
+            if (! ocho.captura.hayPuentes (punto) && ocho.captura.hayPuentes (1 - punto))
+                punto = 1 - punto;
 
             actualizar();
         };
@@ -449,7 +454,7 @@ public:
         addAndMakeVisible (carpeta);
         addAndMakeVisible (cerrar);
         globo.setColour (juce::BubbleComponent::backgroundColourId, color::panel);
-        globo.setColour (juce::BubbleComponent::outlineColourId, color::alerta);
+        globo.setColour (juce::BubbleComponent::outlineColourId, color::acento);
         globo.setAlwaysOnTop (true);
         setComponentID ("panelDeAudio");
         setSize (640, 436);
@@ -458,10 +463,11 @@ public:
     void abrir()
     {
         aviso.clear();
-
-        if (! ocho.captura.hayPuentes (punto) && ocho.captura.hayPuentes (1 - punto))
-            punto = 1 - punto;
-
+        nota.clear();
+        // Con efectos es el que suena igual que en vivo; si le falta el del Master, ahí se lo dice.
+        const auto& captura = ocho.captura;
+        punto = captura.sePuedeArrastrar (compartido::limpio) && ! captura.sePuedeArrastrar (compartido::conEfectos) ? compartido::limpio
+                                                                                                                     : compartido::conEfectos;
         actualizar();
         setVisible (true);
         toFront (false);
@@ -503,6 +509,7 @@ public:
 
         arrastrando = true;
         aviso.clear();
+        nota.clear();
         const auto archivos = archivosEn (e.getMouseDownPosition());
 
         if (archivos.isEmpty())
@@ -512,37 +519,42 @@ public:
             return;
         }
 
-        juce::DragAndDropContainer::performExternalDragDropOfFiles (archivos, false, this,
-            [seguro = juce::Component::SafePointer<PanelDeAudio> (this)]
+        arrastre::empezar (
+            [archivos, enElRack = juce::StringArray()] (void* ventana) mutable
             {
-                if (seguro == nullptr)
-                    return;
+                if (Captura::dondeCayo (ventana) != Captura::enElRack)
+                    return archivos;
 
-                // Escape lo cancela con el botón todavía apretado: el timer no alcanzó a pararse.
-                const bool cancelado = seguro->isTimerRunning() && Captura::ventanaDelMouse() != nullptr;
-                seguro->handleCommandMessage (cancelado ? Captura::afuera : seguro->sobre);
+                if (enElRack.isEmpty())
+                    enElRack = Captura::paraElRack (archivos);
+
+                return enElRack;
+            },
+            [seguro = juce::Component::SafePointer<PanelDeAudio> (this)] (void* ventana)
+            {
+                if (seguro != nullptr)
+                    seguro->handleCommandMessage (Captura::dondeCayo (ventana));
             });
-        sobre = Captura::afuera;
-        startTimer (10);
     }
 
-    // Ya se soltó, y dónde cayó (Captura::Cayo). En el playlist el plugin se calla, para que no
-    // suene doble. En el Channel Rack hay que decirlo, y junto al mouse: esa ventana puede tapar esta.
+    // Ya se soltó, y dónde cayó (Captura::Cayo). En el playlist el plugin se calla, para que no suene
+    // doble. En el Channel Rack todavía no suena: le dice qué falta, junto al mouse, porque esa ventana
+    // puede tapar esta.
     void handleCommandMessage (int cayo) override
     {
-        stopTimer();
-
         if (cayo == Captura::enElPlaylist)
             ocho.callarPorElAudio();
 
         if (cayo == Captura::enElRack)
         {
-            aviso = txt ("Cayó en el Channel Rack y ahí suena más bajito. Bórralo y suéltalo en el playlist (F5).");
+            nota = txt ("Quedó en el Channel Rack, al mismo volumen. Pícale al paso 1 para que suene.");
 
             if (isShowing())
             {
                 juce::AttributedString texto;
-                texto.append (aviso, letra (15.0f), color::texto);
+                texto.append (txt ("Quedó en el Channel Rack, al mismo volumen. Pícale al paso 1, con tu patrón de FL del mismo largo. "
+                                   "Para no oírlo doble, pon el plugin en Canción."), letra (15.0f), color::texto);
+                const auto lugar = juce::Desktop::getMousePosition();
                 globo.setTopLeftPosition (lugar);
                 globo.addToDesktop (juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses);
                 globo.getPeer()->setCurrentRenderingEngine (0);
@@ -588,22 +600,6 @@ public:
     }
 
 private:
-    // JUCE avisa que se soltó hasta que FL ya cargó los audios, y para entonces el mouse puede andar
-    // en otro lado. Por eso se apunta qué trae debajo mientras el botón sigue apretado. Lo que se pique
-    // después no cuenta: en el nombre de un track, FL pregunta qué hacer antes de avisar.
-    void timerCallback() override
-    {
-        if (auto* ventana = Captura::ventanaDelMouse())
-        {
-            sobre = Captura::dondeCayo (ventana);
-            lugar = juce::Desktop::getMousePosition();
-        }
-        else
-        {
-            stopTimer();
-        }
-    }
-
     bool hayFalla() const       { return aviso.isNotEmpty() || (ocho.captura.comoVa() == Captura::fallo); }
 
     bool sePuedeEn (juce::Point<int> p) const
@@ -622,13 +618,12 @@ private:
     {
         const auto& captura = ocho.captura;
 
-        if (aviso.isNotEmpty())
-            return aviso;
+        if (aviso.isNotEmpty() || nota.isNotEmpty())
+            return aviso.isNotEmpty() ? aviso : nota;
 
         if (! captura.hayPuentes (punto) && ! captura.sePuedeArrastrar (punto))
-            return txt (! captura.hayPuentes (1 - punto) ? "Falta Omni Drum Audio: pon uno en tu bus de baterías, en el Mixer."
-                        : punto == 0 ? "Para el audio limpio, pon otro Omni Drum Audio en la primera ranura, antes de tus efectos."
-                                     : "Para el audio con efectos, pon otro Omni Drum Audio en la última ranura, después de ellos.");
+            return txt (punto == compartido::limpio ? "Para el audio limpio, pon un Omni Drum Audio en tu bus de baterías, en la primera ranura."
+                                                    : "Para que suene igual que en vivo, pon un Omni Drum Audio en el Master, en la primera ranura.");
 
         if (const auto va = captura.avance(); va.isNotEmpty() && ocho.pasoActual >= 0)
             return "Grabando " + va + ". No le des Stop.";
@@ -642,13 +637,18 @@ private:
                 if (captura.sePuedeArrastrar (punto) && (int) ocho.parametros.getRawParameterValue ("modo")->load() == OchoProcessor::cancion)
                     return txt ("El plugin está callado para que oigas solo tus audios. Pica Libre para seguir tu ritmo.");
 
-                return captura.sePuedeArrastrar (punto) ? "Listo. Arrastra una pista al playlist, o usa los dos de abajo."
-                                                                              : txt ("No se oyó nada. Revisa que tu ritmo suene en el Mixer y captura otra vez.");
+                return txt (! captura.sePuedeArrastrar (punto) ? "No se oyó nada. Revisa que tu ritmo suene en el Mixer y captura otra vez."
+                            : punto == compartido::conEfectos
+                                ? (captura.hayMaster() ? "Listo. Arrástralo y déjalo en el Master: suena igual que en vivo."
+                                                       : "Listo. Arrastra una pista al playlist, o usa los dos de abajo.")
+                                : (captura.hayMaster() ? "Listo. Va sin los efectos de tu bus: al soltarlo, mándalo a ese canal del Mixer."
+                                                       : "Listo. Va sin los efectos de tus buses: para que suene igual que en vivo, pon un Omni Drum Audio en el Master."));
             case Captura::fallo:      return captura.porQueFallo();
             case Captura::nada:       break;
         }
 
-        return "Pica Capturar y dale Play en FL.";
+        return txt (captura.hayMaster() || punto == compartido::limpio ? "Pica Capturar y dale Play en FL."
+                                                                       : "Pica Capturar y dale Play. Si tus buses traen efectos, pon un Omni Drum Audio en el Master.");
     }
 
     void pintarFila (juce::Graphics& g, int canal) const
@@ -708,10 +708,8 @@ private:
     std::array<juce::TextButton, 2> puntos;
     juce::TextButton capturar, carpeta, cerrar;
     juce::BubbleMessageComponent globo;
-    juce::String aviso;
-    juce::Point<int> lugar;
-    Captura::Cayo sobre = Captura::afuera;
-    int punto = 0;
+    juce::String aviso, nota;
+    int punto = compartido::conEfectos;
     bool arrastrando = false;
 };
 

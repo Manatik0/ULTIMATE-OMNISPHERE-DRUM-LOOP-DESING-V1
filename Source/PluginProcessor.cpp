@@ -761,6 +761,11 @@ juce::String OchoProcessor::capturar()
         if (turnos.size() > 1)
             turnos.push_back ({ -1, "Todo junto" });
 
+        // Por el Master pasa toda la rola: antes, una vuelta callada para ver que no suene nada más.
+        // A la segunda le cree.
+        if (captura.hayMaster() && ! captura.seColoOtro())
+            turnos.insert (turnos.begin(), { Captura::ninguna, "el silencio" });
+
         captura.pedir (std::move (turnos), patron, pasos);
     }
     else
