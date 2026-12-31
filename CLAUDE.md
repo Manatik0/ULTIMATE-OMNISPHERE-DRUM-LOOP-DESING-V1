@@ -36,7 +36,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - Canal del Mixer por pista (30 de diciembre de 2026): el número a la derecha de cada pista dice por cuál sale y con un clic se cambia. Varias pueden compartir uno, por ejemplo hats y platillos. Solo eso: los buses y los envíos los pone él en el Mixer y el plugin no los toca. En una plantilla que no es la nuestra salen todas juntas, por el canal que él le ponga a Omnisphere.
 - Plantilla de FL (30 de diciembre de 2026): cada rola nueva empieza lista para hacer ritmo, sin librerías ni sonidos puestos. La pista 8 es Bajo y no Ride, y trae 8 patrones de FL, "Batería A" a "Batería H", para armar la rola en el playlist con el plugin en Canción.
 - En cualquier otra plantilla (30 de diciembre de 2026): se agregan Omnisphere y el plugin juntos, ya conectados, y también abre vacío. Escoge librerías, "Nuevos sonidos" y listo.
-- Loop al playlist como audio y no como MIDI, con dos opciones: limpio y con efectos (31 de diciembre de 2026). FL ya lo hace, un clip por canal del Mixer: modo Song, el botón de grabar de cada canal y, en el punto de captura de su entrada, **MIX** (antes de los efectos) o **FX** (después). Según el manual de FL; falta probarlo con Omnisphere. El plugin no puede: no oye a Omnisphere ni maneja el Mixer. Lo que está en los buses y en el Master no entra en FX de cada pista.
+- Loop al playlist como audio y no como MIDI, limpio o con efectos (31 de diciembre de 2026): botón **Audio** del plugin. Con Play en modo Libre, **Capturar** guarda una vuelta completa del patrón, y se arrastra al playlist una pista, **Todas, cada una en su track** o **Todo junto en un solo audio**. Necesita el efecto **Omni Drum Audio** en cada canal del Mixer (ver "Audio al playlist"). Lo que está en los buses y en el Master no entra.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -74,11 +74,12 @@ FL busca los plugins por nombre y ruta, no por su código: si cambia el nombre d
 
 Se abre con **Archivo > Nuevo desde plantilla > Ultimate Omni Drum Design** y está en `Documentos\Image-Line\FL Studio\Projects\Templates\Ultimate Omni Drum Design`. Hecha y probada en FL Studio 2026 el 30 de diciembre de 2026.
 
+- Desde el 31 de diciembre de 2026 los canales 1 a 8 del Mixer traen dos Omni Drum Audio: **Limpio** en la ranura 1 y **Con efectos** en la 10. Los efectos van en medio, de la 2 a la 9.
 - Trae solo dos canales, Omnisphere y el plugin, por el puerto 4; la lista de las 22 librerías ya abierta, con 1,024 sonidos; ninguna librería escogida ni sonido puesto, así que el plugin abre en "Escoge tus librerías"; las partes de Omnisphere con su sonido de fábrica, callado (con su capa A apagada) hasta que se escoge otro; los canales 1 a 8 del Mixer con los buses del punto 5 (el Bajo va directo al Master); y la cuadrícula vacía. La rola sale sin nombre y no pide abrir la lista.
 - "Batería A" a "Batería H" son los patrones 1 a 8 de FL: una nota de 4 compases cada uno, de C5 a G5. El 9 queda a la vista, vacío.
 - Los pads van siempre al plugin y las teclas al canal escogido: en el canal del plugin, **Recibe notas de** > MPK mini 3 > Canal 10. FL apunta el controlador por su lugar en la lista y no por su nombre: si conecta otro, revísalo.
 - `python Tests/plantilla.py "<plantilla.flp>"` la revisa sin tocarla, y ahí se ve cómo se lee un `.flp`.
-- Para cambiarla: rola nueva desde ella, el cambio y **Archivo > Guardar como plantilla...** con el mismo nombre. Después de eso FL sigue trabajando sobre la plantilla: no le des Guardar.
+- Para cambiarla: rola nueva desde ella, el cambio y **Archivo > Guardar como plantilla...** con otro nombre, porque FL no deja repetirlo. Se revisa, se copia ese `.flp` sobre `Ultimate Omni Drum Design.flp` (con respaldo) y se borra la carpeta provisional. Después de guardar, FL sigue trabajando sobre la plantilla: no le des Guardar.
 - El `.flp` lleva por dentro el nombre de su licencia de FL: no va a Git ni se publica.
 
 ## En cualquier otra plantilla
@@ -90,6 +91,17 @@ En el **+** del Channel Rack hay dos canales ya conectados entre ellos: **Omnisp
 - Son dos `.fst` en `Documentos\Image-Line\FL Studio\Presets\Plugin database\Generators`: el canal completo, guardado por FL desde la plantilla y con las salidas cambiadas. El del plugin tomó el lugar del favorito que FL hizo el 30 de diciembre de 2026, que está respaldado en las notas. No llevan la licencia de FL.
 - FL les pone el nombre del archivo y los manda al Master. Lee esa carpeta al abrirse; con FL abierto, al abrir y cerrar el Browser.
 - Si cambia algo de lo que trae la plantilla (las pistas, la lista o el puerto), hay que hacerlos de nuevo: en las notas, `plantilla-de-fl\sueltos.py`.
+
+## Audio al playlist
+
+Medido en FL Studio 2026 el 31 de diciembre de 2026.
+
+- Un instrumento del Channel Rack no recibe audio. Por eso hay un segundo plugin, **Omni Drum Audio** (`Source/Puente`, código `OdAu`, que tampoco se cambia): un efecto que deja pasar el sonido igual y se lo pasa al del rack por memoria compartida dentro de FL (`Source/Compartido.h`). `Source/Captura` junta la vuelta y escribe los `.wav`.
+- Toma su lugar solo. Si en su canal ya hay uno, el segundo se pone solo en **Con efectos**. En su plantilla ya vienen; en otra rola los pone él: uno en la primera ranura y, si quiere con efectos, otro en la última.
+- Los audios van en `Documentos\Ultimate Omni Drum Design\Audio`, una carpeta por captura y solo lo que se arrastra. Son de 32 bits flotante: no recortan. El proyecto de FL usa esos archivos: si se borran, los clips se quedan mudos.
+- Probado con los 16: las 8 pistas a la vez, largo exacto, limpio y con efectos alineados, también con un efecto que atrasa (Maximus, 0.15 ms de diferencia). Falta que Manuel lo oiga.
+- El primer golpe cae unos 8 ms después del paso en el audio. No es Omnisphere: solo, empieza de 0 a 10 muestras después de la nota. Es algo del camino dentro de FL (el puerto MIDI o la posición que FL le da al Mixer); no se separó cuál.
+- Al soltar, el playlist queda al frente y tapa el plugin: F5 lo esconde, o en la flecha de la ventana del plugin, **Desacoplado**. El Channel Rack se queda en el grupo "Audio": arriba se regresa a **Todos**.
 
 ## Su MPK Mini 3
 
@@ -176,6 +188,7 @@ target_link_libraries(Ocho
 - `Source/Motor.h`: el secuenciador, **sin nada de JUCE**. Recibe patrón, ajustes, semilla y un rango de tiempo `[inicio, fin)` en negras (ppq), y regresa los golpes que caen ahí, con swing, humano, probabilidad y redobles ya aplicados.
 - `Source/PluginProcessor`: lee la posición de FL con `getPlayHead()->getPosition()`, llama al motor y escribe las notas en el `MidiBuffer`, pista N por el canal N, cada una en su muestra. El audio sale en silencio.
 - `Source/PluginEditor`: la ventana. `Source/Dibujos.h`: el dibujo de cada instrumento.
+- `Source/Captura`, `Source/Puente` y `Source/Compartido.h`: el audio al playlist. `instalar.ps1` instala los dos plugins.
 - `Source/Sonidos`: lee las librerías de Omnisphere y hace la lista de sonidos. Nada de esto va en el hilo de audio.
 - `Tests/`: pruebas del motor y un host de consola que carga el VST3 ya compilado.
 
@@ -271,6 +284,6 @@ Si la fase 2 falla, confirma puertos y canales y prueba el plugin en el AudioPlu
 - VST3: el host de consola carga el archivo, simula Play y confirma notas por los canales 1 a 8.
 - `pluginval --strictness-level 5 <ruta del .vst3>` pasa sin errores (github.com/Tracktion/pluginval).
 - `Tests/plantilla.py` revisa la plantilla de FL.
-- `OchoProcesador <carpeta> <parte>` corre una de sus 5 partes, y se pueden lanzar a la vez en la misma carpeta. Sin el número, corre todas. `OchoHost` usa el `estado.bin` que deja la parte 3.
+- `OchoProcesador <carpeta> <parte>` corre una de sus 6 partes, y se pueden lanzar a la vez en la misma carpeta. Sin el número, corre todas. `OchoHost` usa el `estado.bin` que deja la parte 3.
 - Hay programas que conectan el plugin con el Omnisphere de verdad sin abrir FL, uno que lee lo que el plugin guardó en un `.flp` y los que armaron la plantilla y los dos canales del **+**, con sus respaldos. Están, con su `LEEME.md`, en `C:\Users\MI PC\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_f3eb775b-3785-41a2-8041-9b482285ae7e\medir-omnisphere`.
 - Que suene, que el groove se sienta bien y que no haya retraso solo lo confirma Manuel oyendo en FL. No lo des por hecho.
