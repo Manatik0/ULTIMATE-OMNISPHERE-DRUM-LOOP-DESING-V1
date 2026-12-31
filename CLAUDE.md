@@ -99,7 +99,7 @@ Medido en FL Studio 2026 el 31 de diciembre de 2026.
 - Un instrumento del Channel Rack no recibe audio. Por eso hay un segundo plugin, **Omni Drum Audio** (`Source/Puente`, código `OdAu`, que tampoco se cambia): un efecto que deja pasar el sonido igual y se lo pasa al del rack por memoria compartida dentro de FL (`Source/Compartido.h`). `Source/Captura` junta la vuelta y escribe los `.wav`.
 - Toma su lugar solo. Si en su canal ya hay uno, el segundo se pone solo en **Con efectos**. En su plantilla ya vienen; en otra rola los pone él: uno en la primera ranura y, si quiere con efectos, otro en la última.
 - Los audios van en `Documentos\Ultimate Omni Drum Design\Audio`, una carpeta por captura y solo lo que se arrastra. Son de 32 bits flotante: no recortan. El proyecto de FL usa esos archivos: si se borran, los clips se quedan mudos.
-- Probado con los 16: las 8 pistas a la vez, largo exacto, limpio y con efectos alineados, también con un efecto que atrasa (Maximus, 0.15 ms de diferencia). Falta que Manuel lo oiga.
+- Probado con los 16: las 8 pistas a la vez, largo exacto, limpio y con efectos alineados, también con un efecto que atrasa (Maximus, 0.15 ms de diferencia). Ese mismo día Manuel lo oyó y dijo que suenan bien.
 - El primer golpe cae unos 8 ms después del paso en el audio. No es Omnisphere: solo, empieza de 0 a 10 muestras después de la nota. Es algo del camino dentro de FL (el puerto MIDI o la posición que FL le da al Mixer); no se separó cuál.
 - Al soltar, el playlist queda al frente y tapa el plugin: F5 lo esconde, o en la flecha de la ventana del plugin, **Desacoplado**. El Channel Rack se queda en el grupo "Audio": arriba se regresa a **Todos**.
 
