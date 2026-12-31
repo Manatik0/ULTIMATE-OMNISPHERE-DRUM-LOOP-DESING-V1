@@ -436,6 +436,67 @@ void probarQueRepite()
     }
 }
 
+// Una capa cae siempre junto con su pista, con su nota y su fuerza, y sus golpes no suenan.
+void probarCapas()
+{
+    std::puts ("Capas");
+
+    for (int de = -1; de < numPistas; ++de)
+        for (int fuerza = 5; fuerza <= 100; fuerza += 19)
+            for (int tono = -12; tono <= 12; ++tono)
+            {
+                const auto c = Capa::desempacar (Capa { de, fuerza, tono }.empacar());
+                revisar (c.de == de && (de < 0 || (c.fuerza == fuerza && c.afinacion == tono)), "capa empacada");
+            }
+
+    for (unsigned caso = 0; caso < 12; ++caso)
+    {
+        auto p = std::make_unique<Patron>();
+        Ajustes a;
+        revolver (*p, a, caso + 200);
+        a.pistas[2].tipo = Tipo::clap;
+        const auto antes = juntar (*p, a, 1, 0.0, 32.0);
+        p->capas[2] = Capa { 1, 50, -5 }.empacar();
+        const auto base = juntar (*p, a, 1, 0.0, 32.0), capa = juntar (*p, a, 2, 0.0, 32.0);
+        bool bien = ! base.empty() && base.size() == capa.size() && base.size() == antes.size();
+
+        for (size_t i = 0; bien && i < base.size(); ++i)
+            bien = base[i].tiempo == capa[i].tiempo && base[i].tiempo == antes[i].tiempo && base[i].fuerza == antes[i].fuerza
+                && std::abs (capa[i].fuerza - base[i].fuerza * 0.5f) < 1.0e-5f;
+
+        revisar (bien, "caso " + std::to_string (caso) + ": la capa no cae con su pista");
+
+        const auto entera = tocar (*p, a, 480, 140.0, 16.0);
+        for (const auto& n : entera[2])
+            revisar (n.nota == a.pistas[2].nota - 5, "la capa no va en su tono");
+
+        for (const int tamano : { 1, 37, 2048, 0 })
+        {
+            const auto otra = tocar (*p, a, tamano, 140.0, 16.0);
+            bool igual = entera[2].size() == otra[2].size();
+
+            for (size_t i = 0; igual && i < entera[2].size(); ++i)
+                igual = entera[2][i].tiempo == otra[2][i].tiempo && entera[2][i].fuerza == otra[2][i].fuerza && entera[2][i].prende == otra[2][i].prende;
+
+            revisar (igual, "la capa cambia con el bloque " + std::to_string (tamano));
+        }
+
+        a.pistas[1].fuera = true;
+        revisar (juntar (*p, a, 1, 0.0, 32.0).empty() && juntar (*p, a, 2, 0.0, 32.0).size() == capa.size(), "capturada sola, la capa se calla");
+        a.pistas[1].fuera = false;
+        a.pistas[1].mute = true;
+        revisar (juntar (*p, a, 2, 0.0, 32.0).empty(), "Mute de la pista no calla a su capa");
+        a.pistas[1].mute = false;
+        a.pistas[2].mute = true;
+        revisar (juntar (*p, a, 2, 0.0, 32.0).empty() && juntar (*p, a, 1, 0.0, 32.0).size() == base.size(), "Mute de la capa");
+        a.pistas[2].mute = false;
+
+        // Una capa de otra capa no vale: vuelve a ser normal.
+        p->capas[1] = Capa { 0, 80, 0 }.empacar();
+        revisar (p->leerCapa (2).de < 0 && p->leerCapa (1).de == 0, "capa de una capa");
+    }
+}
+
 void probarPatron()
 {
     std::puts ("Pasos empacados y vueltas del patrón");
@@ -471,6 +532,7 @@ int main()
     probarLargos();
     probarPads();
     probarQueRepite();
+    probarCapas();
     probarBloques();
     std::printf ("%s: %d revisiones, %d fallas\n", fallas == 0 ? "TODO BIEN" : "HAY FALLAS", revisiones, fallas);
     return fallas == 0 ? 0 : 1;

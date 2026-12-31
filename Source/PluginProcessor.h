@@ -71,6 +71,14 @@ public:
     bool pistaCerrada (int pista) const                         { return cerradas[(size_t) pista]; }
     void cerrarPista (int pista, bool cerrada);
 
+    // Capas: en el patrón en pantalla, una pista deja sus golpes y pega junto con otra. Sus
+    // golpes se quedan guardados para cuando la quiten.
+    motor::Capa capaDePista (int pista) const                   { return patrones[(size_t) numPatronEnPantalla()].leerCapa (pista); }
+    bool puedeSerCapa (int pista, int de) const;
+    juce::String ponerCapa (int pista, int de);                 // -1 = la quita; regresa el mensaje para el usuario
+    void ajustarCapa (int patron, int pista, int fuerza, int afinacion);
+    void oirCapa (int pista);                                   // las dos juntas, con FL en Stop
+
     juce::StringArray nombresDeGeneros() const;
     juce::String cargarGenero (int indice);     // regresa el mensaje para el usuario
     // Inventa uno del género escogido. La perilla Complicado dice con cuántos golpes: 50 es
@@ -191,6 +199,7 @@ private:
     struct Foto
     {
         std::array<std::array<std::uint32_t, motor::maxPasos>, motor::numPistas> pasos {};
+        std::array<std::uint32_t, motor::numPistas> capas {};
         int numPasos = 32;
         int patron = 0;
         bool lleno = false;
@@ -220,6 +229,7 @@ private:
     Foto armarGenero (int indice, bool conAjustes, juce::StringArray& sinPista);
     Foto variar (const Foto& base, juce::Random& azar) const;
     void respetarCandados (Foto& nueva, const Foto& anterior) const;
+    void respetarCapas (Foto& nueva, const Foto& anterior) const;
     void conservarSinGenero (Foto& nueva, const Foto& anterior) const;
     std::vector<int> candidatos (const sonidos::Lista& actual, int pista) const;
     void mandarSonido (const sonidos::Lista& actual, int pista, int indice, bool probar);
@@ -239,6 +249,8 @@ private:
     int pistaDePad (const juce::MidiMessage& mensaje);
     void golpear (juce::MidiBuffer& midi, int pista, float fuerza, int patron, double tiempo, int muestra);
     void probar (juce::MidiBuffer& midi, int pista, float fuerza, int muestra);
+    void probarConCapas (juce::MidiBuffer& midi, int pista, float fuerza, int muestra);
+    bool silenciada (int pista) const                           { return valor (pMute[(size_t) pista]) > 0.5f; }
     void apagarTodo (juce::MidiBuffer& midi, int muestra);
     void detener (juce::MidiBuffer& midi);
     void mandarOrdenes (juce::MidiBuffer& midi, int muestras);

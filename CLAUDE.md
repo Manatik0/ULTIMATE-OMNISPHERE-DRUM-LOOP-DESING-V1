@@ -38,6 +38,7 @@ Hoy Manuel usa un MIDI Out por cada sonido y el Channel Rack se le llena. Con es
 - En cualquier otra plantilla (30 de diciembre de 2026): se agregan Omnisphere y el plugin juntos, ya conectados, y también abre vacío. Escoge librerías, "Nuevos sonidos" y listo.
 - Loop al playlist como audio y no como MIDI, limpio o con efectos (31 de diciembre de 2026): botón **Audio** del plugin. Con Play en modo Libre, **Capturar** guarda una vuelta completa del patrón, y se arrastra al playlist una pista, **Todas, cada una en su track** o **Todo junto en un solo audio**. Necesita el efecto **Omni Drum Audio** en el Mixer (ver "Audio al playlist"): basta uno, y el plugin graba cada sonido solo, uno tras otro (lo pidió el 31 de diciembre de 2026 para no meter tantos). Con uno en cada canal los graba todos a la vez.
 - El audio debe sonar igual que el plugin en vivo, caiga donde caiga (31 de diciembre de 2026): lo capturado en su bus le sonaba apagado. Quiere que suene igual, no un aviso que le diga dónde soltarlo. Para eso Omni Drum Audio va en el **Master**.
+- Capas (31 de diciembre de 2026): una pista que no se use en un patrón puede volverse capa de otra y pegar junto con ella, para que el bombo o la tarola peguen más. Tiene su sonido, su **Fuerza** y su **Afinación**. Usa una de las 8 pistas, no otro Omnisphere. Es por patrón, porque él no ocupa todos los sonidos en cada uno.
 - Fuera de esta versión: sonidos propios y arrastrar patrones al piano roll.
 
 ## Supuestos
@@ -209,6 +210,13 @@ Motor:
 - Un golpe tocado a mano entra con `Reproductor::golpear`, partiendo el bloque en su muestra. Al grabarlo, `AjustesPista::saltar` calla ese paso en esa vuelta: si se adelantó tantito, sonaría dos veces.
 - Si el bloque empieza donde acabó el anterior (menos de 1.5 muestras de diferencia), sigue desde ese fin. Si brincó (loop, Stop, clic en otra parte), apaga las notas y arranca de ahí.
 - Toda nota que se prende se apaga: al cumplir su largo, con Stop, en el loop y al cambiar de patrón.
+
+Capas (`motor::Capa`, una por pista en cada `Patron`):
+- La capa sigue en todo a su pista: golpes, swing, dinámica, humano, probabilidad, redobles y fill, con el mismo azar. Suyos son el sonido, el largo de la nota, la fuerza (por ciento de la del golpe) y la afinación (se suma a su nota). Su propio swing y dinámica no cuentan mientras es capa.
+- Sus golpes de antes se quedan guardados sin sonar y ni los géneros ni "Nuevo ritmo" los tocan. Si un género le da golpes a ella y a su pista ninguno, pasan a su pista (`respetarCapas`).
+- Una capa no lleva otra encima. **M** en la pista calla a las dos; en la capa, solo a ella. Al capturar una por una, `AjustesPista::fuera` calla a las demás sin callar a la capa que se graba.
+- El pad de la pista toca las dos; el de la capa, solo la suya, y no graba golpes.
+- Se guardan en el proyecto (`capas` en cada `Patron`) y en la biblioteca. "Borrar todo" no las quita.
 
 `processBlock`:
 - Sin memoria dinámica, candados, archivos ni mensajes a consola.

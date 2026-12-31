@@ -254,6 +254,146 @@ void probarClics (const juce::File& archivo)
     revisar (cuantos() == antes && ! deshacer->isEnabled(), "Deshacer no regresa la cuadricula");
 }
 
+// Una pista que pega junto con otra, con su propio sonido, en un solo patron.
+void probarCapas (const juce::File& carpeta)
+{
+    using motor::Paso;
+    const Paso golpe { true, 100, 100, motor::Redoble::ninguno };
+    OchoProcessor ocho;
+    for (int i = 0; i < 8; ++i)
+        poner (ocho, OchoProcessor::id ("dinamica", i).toRawUTF8(), 0.0f);
+
+    ocho.patrones[0].numPasos = 16;
+    ocho.patrones[0].escribir (1, 4, golpe);
+    ocho.patrones[0].escribir (1, 12, golpe);
+    ocho.patrones[0].escribir (2, 7, golpe);
+    revisar (ocho.ponerCapa (2, 1).isNotEmpty() && ocho.capaDePista (2).de == 1, "no se puso la capa");
+    ocho.ajustarCapa (0, 2, 50, -5);
+    revisar (! ocho.puedeSerCapa (3, 2) && ! ocho.puedeSerCapa (1, 0) && ! ocho.puedeSerCapa (2, 2) && ocho.puedeSerCapa (3, 1), "a quien puede acompanar");
+    ocho.ponerCapa (1, 0);
+    revisar (ocho.capaDePista (1).de < 0, "dejo una capa de una capa");
+
+    const auto deCanal = [] (const std::vector<Evento>& todos, int canal)
+    {
+        std::vector<Evento> v;
+        for (const auto& e : soloPrendidas (todos))
+            if (e.canal == canal)
+                v.push_back (e);
+        return v;
+    };
+    const auto juntas = [&] (const std::vector<Evento>& todos, size_t cuantas, const juce::String& que)
+    {
+        const auto base = deCanal (todos, 2), capa = deCanal (todos, 3);
+        bool bien = base.size() == cuantas && capa.size() == cuantas;
+        for (size_t i = 0; bien && i < base.size(); ++i)
+            bien = base[i].muestra == capa[i].muestra && capa[i].nota == 55 && base[i].nota == 60
+                && std::abs (capa[i].fuerza * 2 - base[i].fuerza) <= 2;
+        revisar (bien, que);
+    };
+    juntas (tocar (ocho, 4.0, 0.0, 0), 2, "la capa no pega con su pista");
+
+    // El pad de la pista toca las dos y el de la capa solo la suya.
+    const std::vector<Entrada> pads { { 6000, 37, true }, { 30000, 38, true } };
+    ocho.patrones[0].escribir (1, 4, Paso());
+    ocho.patrones[0].escribir (1, 12, Paso());
+    const auto tocados = tocar (ocho, 4.0, 0.0, 480, pads);
+    revisar (deCanal (tocados, 2).size() == 1 && deCanal (tocados, 3).size() == 2, "los pads no tocan la capa");
+    ocho.grabar (true);
+    tocar (ocho, 4.0, 0.0, 480, pads);
+    ocho.escribirLoGrabado();
+    ocho.grabar (false);
+    int propios = 0;
+    for (int s = 0; s < 16; ++s)
+        propios += ocho.patrones[0].leer (2, s).prendido;
+    revisar (propios == 1, "grabar le puso golpes a la capa");
+    ocho.patrones[0].escribir (1, 4, golpe);
+
+    // Mute de la pista calla a las dos.
+    poner (ocho, "mute2", 1.0f);
+    revisar (deCanal (tocar (ocho, 4.0, 0.0, 480), 3).empty(), "Mute no calla a la capa");
+    poner (ocho, "mute2", 0.0f);
+
+    // Se guarda con el proyecto; en los de antes no hay ninguna.
+    juce::MemoryBlock estado, vacio;
+    ocho.getStateInformation (estado);
+    OchoProcessor().getStateInformation (vacio);
+    OchoProcessor otro;
+    otro.setStateInformation (estado.getData(), (int) estado.getSize());
+    const auto suya = otro.patrones[0].leerCapa (2);
+    revisar (suya.de == 1 && suya.fuerza == 50 && suya.afinacion == -5 && otro.patrones[1].leerCapa (2).de < 0, "la capa no regresa con el proyecto");
+    otro.setStateInformation (vacio.getData(), (int) vacio.getSize());
+    revisar (otro.patrones[0].leerCapa (2).de < 0, "un proyecto sin capas se queda con las de antes");
+
+    // Ni un genero, ni Nuevo ritmo, ni Borrar todo tocan la capa ni sus golpes guardados.
+    juce::Random azar (3);
+    const auto intacta = [&] (const juce::String& que)
+    {
+        bool bien = ocho.capaDePista (2).de == 1;
+        for (int s = 0; s < 16; ++s)
+            bien = bien && ocho.patrones[0].leer (2, s).prendido == (s == 7);
+        revisar (bien, que + " toco la capa");
+    };
+    for (int g = 0; g < ocho.nombresDeGeneros().size(); ++g)
+    {
+        ocho.cargarGenero (g);
+        intacta (ocho.nombresDeGeneros()[g]);
+        bool suena = false;
+        for (int s = 0; s < 32; ++s)
+            suena = suena || ocho.patrones[0].leer (1, s).prendido;
+        OchoProcessor limpio;
+        limpio.cargarGenero (g);
+        bool deberia = false;
+        for (int s = 0; s < 32; ++s)
+            deberia = deberia || limpio.patrones[0].leer (1, s).prendido || limpio.patrones[0].leer (2, s).prendido;
+        revisar (suena == deberia, ocho.nombresDeGeneros()[g] + ": la tarola y su capa se quedan calladas");
+        ocho.nuevoRitmo (azar);
+        intacta ("Nuevo ritmo");
+    }
+
+    ocho.dejarDeEstrenar();
+    {
+        // Clic en su fila: abre el panel y no cambia golpes.
+        const std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+        auto* rejilla = buscarCuadricula (*ventana);
+        revisar (rejilla != nullptr, "no aparece la cuadricula");
+        if (rejilla != nullptr)
+        {
+            const juce::Point<float> donde (400.0f, 2.5f * 53.0f);
+            const auto ahora = juce::Time::getCurrentTime();
+            const juce::MouseEvent clic (juce::Desktop::getInstance().getMainMouseSource(), donde, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, rejilla, rejilla, ahora, donde, ahora, 1, false);
+            rejilla->mouseDown (clic);
+            rejilla->mouseUp (clic);
+            intacta ("un clic");
+            auto* quitar = buscarBoton (*ventana, "Quitar capa");
+            revisar (quitar != nullptr && quitar->getParentComponent()->isVisible(), "no abre el panel de la capa");
+            guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("capa.png"));
+            if (quitar != nullptr)
+                quitar->onClick();
+            revisar (ocho.capaDePista (2).de < 0 && ocho.patrones[0].leer (2, 7).prendido, "Quitar capa no la quita");
+            ocho.deshacer();
+            intacta ("Deshacer");
+        }
+    }
+
+    // Biblioteca, con sus pistas en otro orden.
+    ocho.carpetaDePatrones = carpeta.getChildFile ("biblioteca-de-capas");
+    ocho.carpetaDePatrones.deleteRecursively();
+    ocho.guardarEnBiblioteca ("Con capa");
+    OchoProcessor cambiada;
+    cambiada.ponerInstrumento (1, motor::Tipo::ride);
+    cambiada.ponerInstrumento (7, motor::Tipo::snare);
+    const auto archivos = ocho.patronesGuardados();
+    revisar (archivos.size() == 1, "no se guardo el de la capa");
+    if (! archivos.isEmpty())
+        cambiada.cargarDeBiblioteca (archivos[0]);
+    const auto cargada = cambiada.capaDePista (2);
+    revisar (cargada.de == 7 && cargada.fuerza == 50 && cargada.afinacion == -5, "la capa no regresa de la biblioteca");
+
+    ocho.limpiarPatron();
+    revisar (ocho.capaDePista (2).de == 1, "Borrar todo quito la capa");
+}
+
 // En Cancion la cuadricula sigue al patron que suena, sin mover el parametro.
 void probarSeguir()
 {
@@ -3944,6 +4084,9 @@ int main (int argc, char* argv[])
 
         std::cout << "Clics en la cuadricula" << std::endl;
         probarClics (carpeta.getChildFile ("panel.png"));
+
+        std::cout << "Capas" << std::endl;
+        probarCapas (carpeta);
 
         std::cout << "Cancion: la pantalla sigue la rola" << std::endl;
         probarSeguir();

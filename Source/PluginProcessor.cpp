@@ -267,7 +267,8 @@ void OchoProcessor::leerAjustes (motor::Ajustes& a) const
         auto& pista = a.pistas[i];
         pista.swing = valor (pSwing[i]);
         pista.dinamica = (motor::Dinamica) (int) valor (pDinamica[i]);
-        pista.mute = valor (pMute[i]) > 0.5f || (sola >= 0 && sola != (int) i);
+        pista.mute = valor (pMute[i]) > 0.5f;
+        pista.fuera = sola >= 0 && sola != (int) i;
         pista.tipo = (motor::Tipo) tipos[i].load (std::memory_order_relaxed);
         pista.nota = notas[i].load (std::memory_order_relaxed);
     }
@@ -456,11 +457,21 @@ int OchoProcessor::pistaDePad (const juce::MidiMessage& mensaje)
 void OchoProcessor::golpear (juce::MidiBuffer& midi, int pista, float fuerza, int patron, double tiempo, int muestra)
 {
     auto& suya = ajustes.pistas[(size_t) pista];
-    reproductor.golpear (ajustes, pista, { tiempo, motor::largoDe (suya.tipo), juce::jmax (0.08f, fuerza) },
-                         [&] (const motor::Nota& n) { mandar (midi, n, muestra); });
+    const auto& elegido = patrones[(size_t) (patron < 0 ? numPatronEnPantalla() : patron)];
+    const auto emitir = [&] (const motor::Nota& n) { mandar (midi, n, muestra); };
+    const auto capa = elegido.leerCapa (pista);
+    const float limpia = juce::jmax (0.08f, fuerza);
+    reproductor.golpear (ajustes, pista, { tiempo, motor::largoDe (suya.tipo), motor::fuerzaDeCapa (limpia, capa.de < 0 ? 1.0 : capa.fuerza / 100.0) },
+                         emitir, capa.afinacion);
     ++toques[(size_t) pista];
 
-    if (! grabando || patron < 0)
+    for (int i = 0; i < numPistas; ++i)
+        if (const auto otra = elegido.leerCapa (i); otra.de == pista && ! ajustes.pistas[(size_t) i].mute && ! ajustes.pistas[(size_t) i].fuera)
+            reproductor.golpear (ajustes, i, { tiempo, motor::largoDe (ajustes.pistas[(size_t) i].tipo), motor::fuerzaDeCapa (limpia, otra.fuerza / 100.0) },
+                                 emitir, otra.afinacion);
+
+    // Una capa no tiene golpes propios que grabar: los suyos son los de la otra pista.
+    if (! grabando || patron < 0 || capa.de >= 0)
         return;
 
     suya.saltar = motor::pasoMasCercano (tiempo, suya.swing);
@@ -534,7 +545,7 @@ void OchoProcessor::tocarEnStop (juce::MidiBuffer& midi, int muestras)
 
     for (int i = 0; i < numPistas; ++i)
         if (pedirGolpe[(size_t) i].exchange (false))
-            probar (midi, i, 0.82f, 0);
+            probarConCapas (midi, i, 0.82f, 0);
 
     for (const auto meta : entrada)
     {
@@ -548,7 +559,7 @@ void OchoProcessor::tocarEnStop (juce::MidiBuffer& midi, int muestras)
             const int muestra = juce::jlimit (hecho, juce::jmax (hecho, muestras - 1), meta.samplePosition);
             tocarPruebas (midi, hecho, muestra - hecho);
             hecho = muestra;
-            probar (midi, pista, juce::jmax (0.08f, mensaje.getFloatVelocity()), muestra);
+            probarConCapas (midi, pista, juce::jmax (0.08f, mensaje.getFloatVelocity()), muestra);
             ++toques[(size_t) pista];
         }
     }
@@ -556,15 +567,29 @@ void OchoProcessor::tocarEnStop (juce::MidiBuffer& midi, int muestras)
     tocarPruebas (midi, hecho, muestras - hecho);
 }
 
+void OchoProcessor::probarConCapas (juce::MidiBuffer& midi, int pista, float fuerza, int muestra)
+{
+    probar (midi, pista, fuerza, muestra);
+
+    for (int i = 0; i < numPistas; ++i)
+        if (capaDePista (i).de == pista && ! silenciada (i))
+            probar (midi, i, fuerza, muestra);
+}
+
 void OchoProcessor::probar (juce::MidiBuffer& midi, int pista, float fuerza, int muestra)
 {
     auto& prueba = pruebas[(size_t) pista];
+    const auto capa = capaDePista (pista);
+
+    if (capa.de >= 0)
+        fuerza = motor::fuerzaDeCapa (fuerza, capa.fuerza / 100.0);
 
     if (prueba.suena)
         midi.addEvent (juce::MidiMessage::noteOff (pista + 1, prueba.nota), muestra);
 
     const double largo = tipoDePista (pista) == motor::Tipo::otro ? largoDePruebaDeOtro : largoDePrueba;
-    prueba = { juce::jmax (1, juce::roundToInt (getSampleRate() * largo)), notas[(size_t) pista].load (std::memory_order_relaxed), true };
+    prueba = { juce::jmax (1, juce::roundToInt (getSampleRate() * largo)),
+               juce::jlimit (0, 127, notas[(size_t) pista].load (std::memory_order_relaxed) + capa.afinacion), true };
     midi.addEvent (juce::MidiMessage::noteOn (pista + 1, prueba.nota, fuerza), muestra);
 }
 
@@ -683,6 +708,62 @@ void OchoProcessor::cerrarPista (int pista, bool cerrada)
     avisarCambio();
 }
 
+bool OchoProcessor::puedeSerCapa (int pista, int de) const
+{
+    if (de < 0 || de >= numPistas || de == pista || capaDePista (de).de >= 0)
+        return false;
+
+    for (int i = 0; i < numPistas; ++i)
+        if (capaDePista (i).de == pista)
+            return false;       // ya tiene las suyas
+
+    return true;
+}
+
+juce::String OchoProcessor::ponerCapa (int pista, int de)
+{
+    const int numero = numPatronEnPantalla();
+    auto& patron = patrones[(size_t) numero];
+    auto capa = patron.leerCapa (pista);
+    const auto letra = juce::String::charToString ((juce::juce_wchar) ('A' + numero));
+
+    if (de == capa.de)
+        return {};
+
+    if (de >= 0 && ! puedeSerCapa (pista, de))
+        return txt ("Una capa no puede llevar otra capa encima. Escoge una pista que no lo sea.");
+
+    guardarEnHistorial (tomarFoto());
+    capa.de = de;
+    patron.capas[(size_t) pista] = capa.empacar();
+    avisarCambio();
+
+    if (de < 0)
+        return nombreDePista (pista) + txt (" ya no es capa en el patrón ") + letra + ". Regresaron sus golpes.";
+
+    return nombreDePista (pista) + " es capa de " + nombreDePista (de) + txt (" en el patrón ") + letra
+         + txt (": pega junto con cada golpe. Sus propios golpes quedan guardados.");
+}
+
+void OchoProcessor::ajustarCapa (int patron, int pista, int fuerza, int afinacion)
+{
+    auto& suyo = patrones[(size_t) patron];
+
+    if (auto capa = suyo.leerCapa (pista); capa.de >= 0)
+    {
+        capa.fuerza = fuerza;
+        capa.afinacion = afinacion;
+        suyo.capas[(size_t) pista] = capa.empacar();
+        ++cambios;
+    }
+}
+
+void OchoProcessor::oirCapa (int pista)
+{
+    if (const int de = capaDePista (pista).de; de >= 0)
+        pedirGolpe[(size_t) de] = true;
+}
+
 void OchoProcessor::ponerParametro (const juce::String& idParametro, float valorReal)
 {
     if (auto* parametro = parametros.getParameter (idParametro))
@@ -756,15 +837,17 @@ std::vector<Captura::Turno> OchoProcessor::turnosPara (int patron, int pasos)
         {
             bool tiene = false;
             std::vector<double> golpes;
+            const int de = suyo.leerCapa (i).de;
+            const int cual = de < 0 ? i : de;       // de quién son sus golpes
 
             for (int s = 0; s < pasos; ++s)
-                tiene = tiene || suyo.leer (i, s).prendido;
+                tiene = tiene || suyo.leer (cual, s).prendido;
 
             motor::golpes (suyo, a, i, 0.0, largo, [&] (const motor::Golpe& g) { golpes.push_back (g.tiempo / largo); });
 
             if (! golpes.empty())
                 turnos.push_back ({ i, nombreDePista (i), std::move (golpes) });
-            else if (tiene && ! a.pistas[(size_t) i].mute)
+            else if (tiene && ! a.pistas[(size_t) i].mute && ! a.pistas[(size_t) cual].mute)
                 suenanTodas = false;
         }
     }
@@ -935,6 +1018,9 @@ OchoProcessor::Foto OchoProcessor::tomarFoto (int numero) const
         for (size_t s = 0; s < foto.pasos[i].size(); ++s)
             foto.pasos[i][s] = patron.pasos[i][s];
 
+    for (size_t i = 0; i < foto.capas.size(); ++i)
+        foto.capas[i] = patron.capas[i];
+
     return foto;
 }
 
@@ -946,6 +1032,9 @@ void OchoProcessor::ponerFoto (const Foto& foto, int numero)
     for (size_t i = 0; i < foto.pasos.size(); ++i)
         for (size_t s = 0; s < foto.pasos[i].size(); ++s)
             patron.pasos[i][s] = foto.pasos[i][s];
+
+    for (size_t i = 0; i < foto.capas.size(); ++i)
+        patron.capas[i] = foto.capas[i];
 
     avisarCambio();
 }
@@ -987,6 +1076,7 @@ void OchoProcessor::limpiarPatron()
     guardarEnHistorial (actual);
     Foto vacio;
     vacio.numPasos = actual.numPasos;
+    vacio.capas = actual.capas;     // son de sonido, no golpes
     ponerFoto (vacio, actual.patron);
 }
 
@@ -1539,7 +1629,9 @@ juce::String OchoProcessor::guardarEnBiblioteca (const juce::String& nombre)
             pasos.add (juce::var (objeto));
         }
 
-        if (pasos.isEmpty())
+        const auto capa = patrones[(size_t) foto.patron].leerCapa (i);
+
+        if (pasos.isEmpty() && capa.de < 0)
             continue;
 
         auto* pista = new juce::DynamicObject();
@@ -1549,10 +1641,22 @@ juce::String OchoProcessor::guardarEnBiblioteca (const juce::String& nombre)
         pista->setProperty ("swing", juce::roundToInt (valor (pSwing[(size_t) i])));
         pista->setProperty ("dinamica", nombresDeDinamicas()[(int) valor (pDinamica[(size_t) i])]);
         pista->setProperty ("pasos", pasos);
+
+        if (capa.de >= 0)
+        {
+            pista->setProperty ("capaDe", capa.de + 1);
+            pista->setProperty ("capaFuerza", capa.fuerza);
+            pista->setProperty ("capaAfinacion", capa.afinacion);
+        }
+
         pistas.add (juce::var (pista));
     }
 
-    if (pistas.isEmpty())
+    bool hayGolpes = false;
+    for (const auto& pista : pistas)
+        hayGolpes = hayGolpes || pista["pasos"].size() > 0;
+
+    if (! hayGolpes)
         return txt ("El patrón está vacío: no hay nada que guardar.");
 
     auto* raiz = new juce::DynamicObject();
@@ -1642,6 +1746,12 @@ juce::String OchoProcessor::cargarDeBiblioteca (const juce::File& archivo)
 
         cambian.push_back ({ destino, juce::jlimit (0.0f, 60.0f, (float) (double) guardada["swing"]),
                              juce::jmax (0, nombresDeDinamicas().indexOf (guardada["dinamica"].toString())) });
+
+        // La pista a la que acompaña puede haber cambiado de lugar.
+        for (int m = 0; m < pistas->size(); ++m)
+            if (const int de = destinos[(size_t) m]; de >= 0 && de != destino && (int) guardada["capaDe"] > 0
+                                                     && pistas->getReference (m)["numero"].equals (guardada["capaDe"]))
+                nueva.capas[(size_t) destino] = motor::Capa { de, guardada["capaFuerza"], guardada["capaAfinacion"] }.empacar();
     }
 
     if (! hayGolpes)
@@ -1796,6 +1906,29 @@ void OchoProcessor::respetarCandados (Foto& nueva, const Foto& anterior) const
         }
 }
 
+// Una capa no pierde los golpes que tiene guardados. Si el género le daba a ella los golpes y a la
+// pista que acompaña ninguno (un clap sin tarola), se los pasa: si no, no sonaría ninguna de las dos.
+void OchoProcessor::respetarCapas (Foto& nueva, const Foto& anterior) const
+{
+    nueva.capas = anterior.capas;
+    const auto& patron = patrones[(size_t) anterior.patron];
+    const auto vacia = [&nueva] (int pista)
+    {
+        const auto& pasos = nueva.pasos[(size_t) pista];
+        return std::none_of (pasos.begin(), pasos.begin() + nueva.numPasos,
+                             [] (std::uint32_t paso) { return motor::Paso::desempacar (paso).prendido; });
+    };
+
+    for (int i = 0; i < numPistas; ++i)
+        if (const int de = patron.leerCapa (i).de; de >= 0)
+        {
+            if (! pistaCerrada (i) && ! pistaCerrada (de) && ! sinGenero (tipoDePista (de)) && vacia (de))
+                nueva.pasos[(size_t) de] = nueva.pasos[(size_t) i];
+
+            nueva.pasos[(size_t) i] = anterior.pasos[(size_t) i];
+        }
+}
+
 juce::String OchoProcessor::cargarGenero (int indice)
 {
     const int numCerradas = cuantasCerradas();
@@ -1823,6 +1956,7 @@ juce::String OchoProcessor::cargarGenero (int indice)
         respetarCandados (nueva, anterior);
     }
 
+    respetarCapas (nueva, anterior);
     conservarSinGenero (nueva, anterior);
     guardarEnHistorial (anterior);
     generoElegido = indice;
@@ -1847,7 +1981,7 @@ juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
     if (cuantasCerradas() == numPistas)
         return txt ("Todas las pistas tienen candado. Abre alguna para cambiar el ritmo.");
 
-    const auto laCambia = [this] (int pista) { return ! pistaCerrada (pista) && ! sinGenero (tipoDePista (pista)); };
+    const auto laCambia = [this] (int pista) { return ! pistaCerrada (pista) && ! sinGenero (tipoDePista (pista)) && capaDePista (pista).de < 0; };
     bool hayCualCambiar = false;
 
     for (int i = 0; i < numPistas; ++i)
@@ -1906,6 +2040,7 @@ juce::String OchoProcessor::nuevoRitmo (juce::Random& azar)
     {
         auto otra = variar (base, azar);
         respetarCandados (otra, anterior);
+        respetarCapas (otra, anterior);
         conservarSinGenero (otra, anterior);
         const int iguales = cuantasIguales (otra);
 
@@ -2402,6 +2537,12 @@ void OchoProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
         juce::ValueTree hijo ("Patron");
         hijo.setProperty ("numPasos", patron.numPasos.load(), nullptr);
+        juce::StringArray capas;
+
+        for (const auto& capa : patron.capas)
+            capas.add (juce::String::toHexString ((int) capa.load()));
+
+        hijo.setProperty ("capas", capas.joinIntoString (" "), nullptr);
 
         for (int i = 0; i < numPistas; ++i)
         {
@@ -2494,6 +2635,10 @@ void OchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto& patron = patrones[(size_t) numPatron++];
             const int largo = hijo["numPasos"];
             patron.numPasos = largo == 16 || largo == 64 ? largo : 32;
+            const auto capas = juce::StringArray::fromTokens (hijo["capas"].toString(), " ", {});      // los proyectos de antes no traen
+
+            for (int i = 0; i < numPistas; ++i)
+                patron.capas[(size_t) i] = motor::Capa::desempacar ((std::uint32_t) capas[i].getHexValue32()).empacar();
 
             for (int i = 0; i < numPistas; ++i)
             {

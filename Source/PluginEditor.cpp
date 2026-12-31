@@ -337,6 +337,96 @@ private:
 };
 
 //==============================================================================
+// Fuerza y afinación de una pista que es capa de otra.
+class PanelDeCapa final : public juce::Component
+{
+public:
+    explicit PanelDeCapa (OchoProcessor& o) : ocho (o)
+    {
+        for (auto* s : { &fuerza, &afinacion })
+        {
+            s->setSliderStyle (juce::Slider::LinearHorizontal);
+            s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 22);
+            s->onValueChange = [this] { guardar(); };
+            s->onDragEnd = [this] { ocho.avisarCambio(); ocho.oirCapa (pista); };
+            addAndMakeVisible (s);
+        }
+
+        fuerza.setComponentID ("fuerzaDeCapa");
+        fuerza.setRange (5.0, 100.0, 1.0);
+        fuerza.setDoubleClickReturnValue (true, motor::Capa().fuerza);
+        fuerza.setTooltip (txt ("Qué tan fuerte pega contra la otra pista"));
+        afinacion.setComponentID ("afinacionDeCapa");
+        afinacion.setRange (-12.0, 12.0, 1.0);
+        afinacion.setDoubleClickReturnValue (true, 0.0);
+        afinacion.setTooltip (txt ("Más grave o más aguda, en semitonos"));
+        quitar.setButtonText ("Quitar capa");
+        quitar.onClick = [this] { setVisible (false); if (alQuitar != nullptr) alQuitar (pista); };
+        cerrar.setButtonText ("Listo");
+        cerrar.onClick = [this] { setVisible (false); };
+        addAndMakeVisible (quitar);
+        addAndMakeVisible (cerrar);
+        setSize (300, 146);
+    }
+
+    std::function<void (int)> alQuitar;
+
+    void abrir (int nuevaPista)
+    {
+        pista = nuevaPista;
+        patron = ocho.numPatronEnPantalla();
+        const auto capa = ocho.capaDePista (pista);
+        de = capa.de;
+        fuerza.setValue (capa.fuerza, juce::dontSendNotification);
+        afinacion.setValue (capa.afinacion, juce::dontSendNotification);
+        fuerza.setColour (juce::Slider::trackColourId, color::pistas[pista]);
+        afinacion.setColour (juce::Slider::trackColourId, color::pistas[pista]);
+        setVisible (de >= 0);
+        toFront (false);
+        repaint();
+    }
+
+    // Deshacer u otro patrón la pueden dejar sin capa que ajustar.
+    void actualizar()
+    {
+        if (isVisible() && (patron != ocho.numPatronEnPantalla() || ocho.capaDePista (pista).de != de))
+            setVisible (false);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (color::panel);
+        g.fillRoundedRectangle (area, 10.0f);
+        g.setColour (color::pistas[pista]);
+        g.drawRoundedRectangle (area, 10.0f, 1.5f);
+        g.setFont (letra (15.0f, true));
+        g.drawText (ocho.nombreDePista (pista) + ", capa de " + ocho.nombreDePista (juce::jmax (0, de)), 14, 8, 272, 24,
+                    juce::Justification::centredLeft);
+        g.setColour (color::tenue);
+        g.setFont (letra (13.0f));
+        g.drawText ("Fuerza", 14, 40, 84, 24, juce::Justification::centredLeft);
+        g.drawText (txt ("Afinación"), 14, 70, 84, 24, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        fuerza.setBounds (92, 40, 200, 24);
+        afinacion.setBounds (92, 70, 200, 24);
+        quitar.setBounds (14, 108, 110, 26);
+        cerrar.setBounds (206, 108, 80, 26);
+    }
+
+private:
+    void guardar()  { ocho.ajustarCapa (patron, pista, (int) fuerza.getValue(), (int) afinacion.getValue()); }
+
+    OchoProcessor& ocho;
+    juce::Slider fuerza, afinacion;
+    juce::TextButton quitar, cerrar;
+    int pista = 0, patron = 0, de = -1;
+};
+
+//==============================================================================
 class PanelDeGuardar final : public juce::Component
 {
 public:
@@ -1104,6 +1194,7 @@ public:
     explicit Cuadricula (OchoProcessor& o) : ocho (o)     { setOpaque (true); }
 
     std::function<void (int, int, juce::Rectangle<int>)> alClicDerecho;
+    std::function<void (int, juce::Rectangle<int>)> alPicarCapa;
     std::function<void()> alTocar;
     bool estaPintando() const   { return pintando; }
     int pagina = 0;         // solo con 4 compases: 0 = 1 y 2, 1 = 3 y 4
@@ -1134,8 +1225,35 @@ public:
             }
 
             for (int pista = 0; pista < numPistas; ++pista)
-                pintarPaso (g, patron.leer (pista, primero + columna), pista, columna, columna == sonando);
+            {
+                const auto capa = patron.leerCapa (pista);
+                auto paso = patron.leer (capa.de < 0 ? pista : capa.de, primero + columna);
+
+                if (capa.de >= 0)
+                    paso.fuerza = paso.fuerza * capa.fuerza / 100;
+
+                pintarPaso (g, paso, pista, columna, columna == sonando, capa.de >= 0);
+            }
         }
+
+        // Sus golpes son los de la otra pista: aquí se ven, pero no se editan.
+        for (int pista = 0; pista < numPistas; ++pista)
+            if (const auto capa = patron.leerCapa (pista); capa.de >= 0)
+            {
+                auto que = "Capa de " + ocho.nombreDePista (capa.de) + "    Fuerza " + juce::String (capa.fuerza);
+
+                if (capa.afinacion != 0)
+                    que += txt ("    Afinación ") + (capa.afinacion > 0 ? "+" : "") + juce::String (capa.afinacion);
+
+                const auto donde = letrero (pista);
+                g.setColour (color::fondo.withAlpha (0.88f));
+                g.fillRoundedRectangle (donde, 5.0f);
+                g.setColour (color::pistas[pista]);
+                g.drawRoundedRectangle (donde, 5.0f, 1.0f);
+                g.setColour (color::texto);
+                g.setFont (letra (12.0f, true));
+                g.drawText (que, donde, juce::Justification::centred);
+            }
     }
 
     // Mientras suena solo repinta la columna que se apaga y la que se prende.
@@ -1156,6 +1274,14 @@ public:
 
         if (! encontrar (e.getPosition(), pista, columna))
             return;
+
+        if (ocho.capaDePista (pista).de >= 0)
+        {
+            if (alPicarCapa != nullptr)
+                alPicarCapa (pista, letrero (pista).toNearestInt());
+
+            return;
+        }
 
         const int paso = primerPaso() + columna;
         auto valor = ocho.patronEnPantalla().leer (pista, paso);
@@ -1213,7 +1339,7 @@ public:
     {
         int pista = 0, columna = 0;
 
-        if (rueda.deltaY == 0.0f || ! encontrar (e.getPosition(), pista, columna))
+        if (rueda.deltaY == 0.0f || ! encontrar (e.getPosition(), pista, columna) || ocho.capaDePista (pista).de >= 0)
             return;
 
         auto& patron = ocho.patronEnPantalla();
@@ -1233,6 +1359,12 @@ private:
     {
         const float w = (float) getWidth() / (float) pasosVisibles();
         return juce::Rectangle<float> ((float) columna * w, (float) (pista * filaAlto), w, (float) filaAlto).reduced (2.0f, 6.0f);
+    }
+
+    // Dice de quién es capa, al centro de su fila.
+    juce::Rectangle<float> letrero (int pista) const
+    {
+        return juce::Rectangle<float> (290.0f, 20.0f).withCentre ({ (float) getWidth() * 0.5f, ((float) pista + 0.5f) * (float) filaAlto });
     }
 
     // Todo lo que pinta una columna, con el borde de la luz.
@@ -1255,7 +1387,7 @@ private:
     {
         auto& patron = ocho.patronEnPantalla();
 
-        if (patron.leer (pista, paso).prendido != prendido)
+        if (patron.leerCapa (pista).de < 0 && patron.leer (pista, paso).prendido != prendido)
         {
             motor::Paso nuevo;
             nuevo.prendido = prendido;
@@ -1263,7 +1395,7 @@ private:
         }
     }
 
-    void pintarPaso (juce::Graphics& g, const motor::Paso& paso, int pista, int columna, bool suena) const
+    void pintarPaso (juce::Graphics& g, const motor::Paso& paso, int pista, int columna, bool suena, bool esCapa) const
     {
         const auto area = celda (pista, columna);
         const auto tono = color::pistas[pista];
@@ -1275,7 +1407,7 @@ private:
 
         // El color sube con la fuerza; la probabilidad lo deslava.
         const float fuerza = (float) paso.fuerza / 100.0f;
-        const float solidez = 0.45f + 0.55f * (float) paso.probabilidad / 100.0f;
+        const float solidez = (0.45f + 0.55f * (float) paso.probabilidad / 100.0f) * (esCapa ? 0.6f : 1.0f);
         g.setColour (tono.withAlpha (0.22f));
         g.fillRoundedRectangle (area, 4.0f);
 
@@ -1295,7 +1427,7 @@ private:
             g.drawRoundedRectangle (area, 4.0f, 1.5f);
         }
 
-        if (paso.probabilidad < 100)
+        if (paso.probabilidad < 100 && ! esCapa)
         {
             const auto etiqueta = area.withHeight (13.0f);
             g.setColour (color::fondo.withAlpha (0.8f));
@@ -1321,7 +1453,7 @@ class Interfaz final : public juce::Component,
 
 public:
     explicit Interfaz (OchoProcessor& o)
-        : ocho (o), cuadricula (o), panel (o), panelDeLibrerias (o), panelDeAudio (o),
+        : ocho (o), cuadricula (o), panel (o), panelDeCapa (o), panelDeLibrerias (o), panelDeAudio (o),
           enlacePatron (*o.parametros.getParameter ("patron"), [this] (float) { dejarDeSeguir(); }),
           enlaceModo (*o.parametros.getParameter ("modo"), [this] (float) { dejarDeSeguir(); })
     {
@@ -1453,6 +1585,7 @@ public:
             }
 
             panel.setVisible (false);
+            panelDeCapa.setVisible (false);
             guardarPatron.setVisible (false);
             panelDeLibrerias.setVisible (false);
             panelDeAudio.abrir();
@@ -1499,7 +1632,7 @@ public:
             auto& fila = filas[(size_t) i];
             fila.nombre.setFont (letra (15.0f, true));
             fila.nombre.setEditable (false, true, false);
-            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: instrumento, nota y pad"));
+            fila.nombre.setTooltip (txt ("Doble clic: cambiar nombre. Clic derecho: instrumento, capa, nota y pad"));
             fila.nombre.onTextChange = [this, i] { ocho.cambiarNombre (i, filas[(size_t) i].nombre.getText()); };
             fila.nombre.alClicDerecho = [this, i] { menuDePista (i); };
             addAndMakeVisible (fila.nombre);
@@ -1507,7 +1640,7 @@ public:
             toquesVistos[(size_t) i] = ocho.toques[(size_t) i];
             fila.dibujo.tono = color::pistas[i];
             fila.dibujo.setComponentID ("dibujo" + juce::String (i + 1));
-            fila.dibujo.setTooltip (txt ("Cambiar el instrumento de la pista"));
+            fila.dibujo.setTooltip (txt ("Cambiar el instrumento de la pista o hacerla capa de otra"));
             fila.dibujo.onClick = [this, i] { menuDeInstrumentos (i); };
             addAndMakeVisible (fila.dibujo);
 
@@ -1549,7 +1682,9 @@ public:
             addAndMakeVisible (fila.mixer);
         }
 
-        cuadricula.alTocar = [this] { panel.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); panelDeAudio.setVisible (false); };
+        cuadricula.alPicarCapa = [this] (int pista, juce::Rectangle<int> donde) { abrirCapa (pista, donde); };
+        panelDeCapa.alQuitar = [this] (int pista) { decir (ocho.ponerCapa (pista, -1)); };
+        cuadricula.alTocar = [this] { panel.setVisible (false); panelDeCapa.setVisible (false); guardarPatron.setVisible (false); panelDeLibrerias.setVisible (false); panelDeAudio.setVisible (false); };
         cuadricula.alClicDerecho = [this] (int pista, int paso, juce::Rectangle<int> celda)
         {
             celda += cuadricula.getPosition();
@@ -1560,6 +1695,7 @@ public:
         };
         addAndMakeVisible (cuadricula);
         addChildComponent (panel);
+        addChildComponent (panelDeCapa);
         addChildComponent (guardarPatron);
         addChildComponent (panelDeLibrerias);
         addChildComponent (panelDeAudio);
@@ -1901,7 +2037,7 @@ private:
 
         const int sonando = ocho.patronSonando;
 
-        if (sonando == seccionVista || cuadricula.estaPintando() || panel.isVisible() || guardarPatron.isVisible() || menuAbierto)
+        if (sonando == seccionVista || cuadricula.estaPintando() || panel.isVisible() || panelDeCapa.isVisible() || guardarPatron.isVisible() || menuAbierto)
             return;
 
         seccionVista = sonando;
@@ -1983,6 +2119,7 @@ private:
         }
 
         panelDeAudio.actualizar();
+        panelDeCapa.actualizar();
         repaint();
     }
 
@@ -2089,7 +2226,8 @@ private:
 
     void menuDePista (int pista)
     {
-        juce::PopupMenu menu, tipos, notas;
+        juce::PopupMenu menu, tipos, notas, capas;
+        ponerCapas (capas, pista);
         ponerInstrumentos (tipos, pista);
 
         // FL le dice C5 a la nota 60.
@@ -2097,6 +2235,7 @@ private:
             notas.addItem (200 + nota, juce::MidiMessage::getMidiNoteName (nota, true, true, 5), true, nota == ocho.notaDePista (pista));
 
         menu.addSubMenu ("Instrumento", tipos);
+        menu.addSubMenu ("Capa de", capas);
         menu.addSubMenu ("Nota que manda", notas);
         menu.addItem (101, "Asignar su pad");
         menu.addItem (100, "Cambiar nombre");
@@ -2109,6 +2248,10 @@ private:
             else if (opcion == 101)
             {
                 aprenderPad (pista);
+            }
+            else if (opcion >= sinCapa)
+            {
+                escogerCapa (pista, opcion - sinCapa - 1);
             }
             else if (opcion >= 200)
             {
@@ -2130,9 +2273,58 @@ private:
 
     void menuDeInstrumentos (int pista)
     {
-        juce::PopupMenu menu;
+        juce::PopupMenu menu, capas;
         ponerInstrumentos (menu, pista);
-        mostrar (menu, filas[(size_t) pista].dibujo, [this, pista] (int opcion) { cambiarInstrumento (pista, (motor::Tipo) (opcion - 1)); });
+        ponerCapas (capas, pista);
+        menu.addSeparator();
+        menu.addSubMenu ("Capa de", capas);
+        mostrar (menu, filas[(size_t) pista].dibujo, [this, pista] (int opcion)
+        {
+            if (opcion >= sinCapa)
+                escogerCapa (pista, opcion - sinCapa - 1);
+            else
+                cambiarInstrumento (pista, (motor::Tipo) (opcion - 1));
+        });
+    }
+
+    // Las pistas a las que puede acompañar en este patrón.
+    void ponerCapas (juce::PopupMenu& menu, int pista) const
+    {
+        const int de = ocho.capaDePista (pista).de;
+        menu.addItem (sinCapa, "Ninguna", true, de < 0);
+        menu.addSeparator();
+
+        for (int i = 0; i < numPistas; ++i)
+            if (i != pista)
+                menu.addItem (sinCapa + 1 + i, juce::String (i + 1) + "  " + ocho.nombreDePista (i), ocho.puedeSerCapa (pista, i), i == de);
+    }
+
+    void escogerCapa (int pista, int de)
+    {
+        const auto que = ocho.ponerCapa (pista, de);
+
+        if (que.isNotEmpty())
+            decir (que);
+
+        ponerAlDia();
+
+        if (ocho.capaDePista (pista).de >= 0)
+        {
+            abrirCapa (pista, { rejillaAncho / 2, pista * filaAlto + 16, 1, 20 });
+            ocho.oirCapa (pista);
+        }
+    }
+
+    void abrirCapa (int pista, juce::Rectangle<int> donde)
+    {
+        for (auto* otro : { (juce::Component*) &panel, (juce::Component*) &guardarPatron, (juce::Component*) &panelDeLibrerias, (juce::Component*) &panelDeAudio })
+            otro->setVisible (false);
+
+        donde += cuadricula.getPosition();
+        const int abajo = donde.getBottom() + 14;
+        panelDeCapa.setTopLeftPosition (donde.getCentreX() - panelDeCapa.getWidth() / 2,
+                                        abajo + panelDeCapa.getHeight() < alto ? abajo : donde.getY() - panelDeCapa.getHeight() - 14);
+        panelDeCapa.abrir (pista);
     }
 
     void cambiarInstrumento (int pista, motor::Tipo tipo)
@@ -2174,6 +2366,7 @@ private:
     void abrirLibrerias (const juce::String& motivo = {})
     {
         panel.setVisible (false);
+        panelDeCapa.setVisible (false);
         guardarPatron.setVisible (false);
         panelDeAudio.setVisible (false);
         panelDeLibrerias.abrir (motivo);
@@ -2182,6 +2375,7 @@ private:
     void abrirPasos (const juce::String& motivo = {})
     {
         panel.setVisible (false);
+        panelDeCapa.setVisible (false);
         guardarPatron.setVisible (false);
         panelDeAudio.setVisible (false);
         panelDeLibrerias.abrirPasos (motivo);
@@ -2332,6 +2526,8 @@ private:
     std::array<Fila, numPistas> filas;
     Cuadricula cuadricula;
     PanelDePaso panel;
+    PanelDeCapa panelDeCapa;
+    static constexpr int sinCapa = 300;     // en los menús: Ninguna, y luego las 8 pistas
     PanelDeGuardar guardarPatron;
     PanelDeLibrerias panelDeLibrerias;
     PanelDeAudio panelDeAudio;

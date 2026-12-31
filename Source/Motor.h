@@ -50,11 +50,47 @@ struct Paso
     }
 };
 
+// Una pista puede ser capa de otra: en ese patrón deja sus golpes y pega con cada uno de los de
+// la otra, con su propio sonido, más suave y en otro tono si se quiere.
+struct Capa
+{
+    int de = -1;                // la pista a la que acompaña; -1 = no es capa
+    int fuerza = 80;            // 5 a 100, por ciento de la del golpe
+    int afinacion = 0;          // semitonos, -12 a 12
+
+    std::uint32_t empacar() const
+    {
+        return de < 0 || de >= numPistas ? 0u
+             : (std::uint32_t) (de + 1)
+             | ((std::uint32_t) std::clamp (fuerza, 5, 100) << 4)
+             | ((std::uint32_t) (std::clamp (afinacion, -12, 12) + 12) << 11);
+    }
+
+    static Capa desempacar (std::uint32_t v)
+    {
+        const int de = (int) (v & 15u) - 1;
+        if (de < 0 || de >= numPistas)
+            return {};
+
+        return { de, std::clamp ((int) ((v >> 4) & 127u), 5, 100), std::clamp ((int) ((v >> 11) & 31u) - 12, -12, 12) };
+    }
+};
+
 // La ventana lo edita mientras suena; por eso cada paso es atómico.
 struct Patron
 {
     std::array<std::array<std::atomic<std::uint32_t>, maxPasos>, numPistas> pasos {};
+    std::array<std::atomic<std::uint32_t>, numPistas> capas {};
     std::atomic<int> numPasos { 32 };
+
+    // La capa de una pista. Una capa no puede acompañar a otra: ahí cuenta como que no lo es.
+    Capa leerCapa (int pista) const
+    {
+        const auto capa = Capa::desempacar (capas[(std::size_t) pista].load (std::memory_order_relaxed));
+        const bool sirve = capa.de >= 0 && capa.de != pista
+                        && Capa::desempacar (capas[(std::size_t) capa.de].load (std::memory_order_relaxed)).de < 0;
+        return sirve ? capa : Capa();
+    }
 
     Paso leer (int pista, int paso) const
     {
@@ -73,7 +109,8 @@ struct AjustesPista
     Dinamica dinamica = Dinamica::plana;
     double swing = 0.0;         // 0 a 60
     int nota = 60;
-    bool mute = false;
+    bool mute = false;          // calla también a sus capas
+    bool fuera = false;         // se está capturando otra pista: solo se calla ella
     std::int64_t saltar = -1;   // el paso que en esta vuelta ya se tocó a mano
 };
 
@@ -227,6 +264,12 @@ inline int fuerzaParaGrabar (const Ajustes& a, int pista, std::int64_t s, double
     return std::clamp ((int) std::lround (fuerza * 100.0 / multiplica), 5, 100);
 }
 
+// Tan suave que casi no se oiga, pero nunca en 0: para MIDI eso es apagar la nota.
+inline float fuerzaDeCapa (double fuerza, double cuanto)
+{
+    return (float) std::max (0.02, fuerza * cuanto);
+}
+
 // Llama a emitir (Golpe) por cada golpe de la pista cuyo tiempo final cae en
 // [inicio, fin), en orden.
 template <typename Emitir>
@@ -234,9 +277,17 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
 {
     using namespace detalle;
 
+    const auto& propios = a.pistas[(std::size_t) pista];
+    const auto capa = patron.leerCapa (pista);
+    const double cuanto = capa.de < 0 ? 1.0 : capa.fuerza / 100.0;
+
+    // Una capa sigue en todo a la otra pista, también en el azar: caen siempre juntas.
+    if (capa.de >= 0)
+        pista = capa.de;
+
     const auto& ajustes = a.pistas[(std::size_t) pista];
 
-    if (ajustes.mute || fin <= inicio)
+    if (propios.mute || propios.fuera || ajustes.mute || fin <= inicio)
         return;
 
     const int numPasos = std::clamp (patron.numPasos.load (std::memory_order_relaxed), 1, maxPasos);
@@ -305,8 +356,8 @@ void golpes (const Patron& patron, const Ajustes& a, int pista, double inicio, d
             const double fuerza = fuerzaBase * (redobla ? 1.0 : dinamica (ajustes.dinamica, a, pista, s, g, total))
                                 + humano * 0.15 * (2.0 * azar (a, pista, s, Uso::fuerza, g) - 1.0);
 
-            golpe.fuerza = (float) std::clamp (fuerza, 0.08, 1.0);
-            golpe.largo = largoDe (ajustes.tipo, total);
+            golpe.fuerza = fuerzaDeCapa (std::clamp (fuerza, 0.08, 1.0), cuanto);
+            golpe.largo = largoDe (propios.tipo, total);
             emitir (golpe);
         }
     }
@@ -332,11 +383,14 @@ public:
     {
         for (int pista = 0; pista < numPistas; ++pista)
         {
+            const auto& suya = a.pistas[(std::size_t) pista];
+            const auto capa = patron.leerCapa (pista);
+
             // Las notas largas se callan en cuanto le pone Mute.
-            if (a.pistas[(std::size_t) pista].mute)
+            if (suya.mute || suya.fuera || (capa.de >= 0 && a.pistas[(std::size_t) capa.de].mute))
                 apagar (voces[(std::size_t) pista], pista, inicio, emitir);
 
-            golpes (patron, a, pista, inicio, fin, [&] (const Golpe& golpe) { golpear (a, pista, golpe, emitir); });
+            golpes (patron, a, pista, inicio, fin, [&] (const Golpe& golpe) { golpear (a, pista, golpe, emitir, capa.afinacion); });
         }
 
         apagarVencidas (inicio, fin, emitir);
@@ -344,11 +398,11 @@ public:
 
     // Un golpe suelto, del patrón o tocado a mano. Corta el anterior de su pista.
     template <typename Emitir>
-    void golpear (const Ajustes& a, int pista, const Golpe& golpe, Emitir&& emitir)
+    void golpear (const Ajustes& a, int pista, const Golpe& golpe, Emitir&& emitir, int afinacion = 0)
     {
         auto& voz = voces[(std::size_t) pista];
         apagar (voz, pista, std::min (voz.apagarEn, golpe.tiempo), emitir);
-        voz = { true, a.pistas[(std::size_t) pista].nota, golpe.tiempo + golpe.largo };
+        voz = { true, std::clamp (a.pistas[(std::size_t) pista].nota + afinacion, 0, 127), golpe.tiempo + golpe.largo };
         emitir (Nota { golpe.tiempo, pista, voz.nota, golpe.fuerza, true });
     }
 
