@@ -3031,6 +3031,206 @@ void probarAudio (const juce::File& carpeta)
     revisar (! solo.captura.hayPuentes (0) && ! solo.captura.hayPuentes (1), "queda ocupado el lugar de los que se quitaron");
 }
 
+// Uno solo en el bus de baterias: graba una pista a la vez. Cada una suena con su propio
+// volumen y deja cola, para ver que ninguna se cuele en la de otra.
+void probarBus (const juce::File& carpeta)
+{
+    constexpr int numPistas = motor::numPistas, compas = Mezclador::compas, cola = 100000;        // la cola pasa de un compas
+    const auto destino = carpeta.getChildFile ("audio-bus");
+    destino.deleteRecursively();
+    const auto volumen = [] (int pista) { return 0.05f * (float) (1 << pista) / 8.0f; };
+    const auto cae = [&] (juce::int64 edad) { return edad < 0 || edad >= cola ? 0.0f : 1.0f - (float) edad / (float) cola; };
+
+    OchoProcessor ocho;
+    ocho.captura.carpeta = destino;
+    Cabezal cabezal;
+    cabezal.tocando = false;
+    ocho.setPlayHead (&cabezal);
+    ocho.setRateAndBufferSizeDetails (hz, 2048);
+    PuenteProcessor puente;
+    puente.setPlayHead (&cabezal);
+    puente.setRateAndBufferSizeDetails (hz, 2048);
+    juce::AudioProcessor::TrackProperties suyo;
+    suyo.name = juce::String ("BATERIA");
+    puente.updateTrackProperties (suyo);
+    puente.acomodarse();
+    revisar (ocho.captura.deUnaEnUna(), "no nota que hay uno solo");
+
+    for (int i = 0; i < numPistas; ++i)
+        poner (ocho, OchoProcessor::id ("dinamica", i).toRawUTF8(), 0.0f);
+
+    juce::Random azar { 5 };
+    juce::int64 reloj = 0;
+    std::array<juce::int64, 8> ultimo;
+    ultimo.fill (-cola);
+    std::set<int> sonaron;
+
+    const auto correr = [&] (juce::int64 muestras, const std::function<bool()>& hasta)
+    {
+        for (const auto fin = reloj + muestras; reloj < fin && ! hasta();)
+        {
+            const int n = (int) juce::jmin ((juce::int64) (1 + azar.nextInt (2048)), compas - reloj % compas);
+            cabezal.ppq = (double) (reloj % compas) / porNegra;     // el patron de FL dura 1 compas
+            juce::AudioBuffer<float> b (2, n);
+            juce::MidiBuffer midi;
+            ocho.processBlock (b, midi);
+            b.clear();
+            auto sig = midi.begin();
+
+            for (int s = 0; s < n; ++s)
+            {
+                for (; sig != midi.end() && (*sig).samplePosition <= s; ++sig)
+                    if (const auto m = (*sig).getMessage(); m.isNoteOn() && m.getChannel() <= 8)
+                    {
+                        ultimo[(size_t) m.getChannel() - 1] = reloj + s;
+                        sonaron.insert (m.getChannel() - 1);
+                    }
+
+                float suma = 0.0f;
+                for (int i = 0; i < numPistas; ++i)
+                    suma += volumen (i) * cae (reloj + s - ultimo[(size_t) i]);
+                b.setSample (0, s, suma);
+                b.setSample (1, s, suma);
+            }
+
+            juce::MidiBuffer nada;
+            puente.processBlock (b, nada);
+            ocho.atenderCaptura();
+            reloj += n;
+        }
+    };
+    const auto acabo = [&] { return ! ocho.captura.enCurso(); };
+    const auto nunca = [] { return false; };
+
+    // Lo que debe traer: sus golpes, con la cola de los de la vuelta anterior.
+    const auto malas = [&] (const juce::AudioBuffer<float>& sonido, int pasos, const std::vector<int>& cuales)
+    {
+        const int vuelta = pasos * compas / 16;
+        int mal = sonido.getNumSamples() == vuelta ? 0 : 1000000;
+
+        for (int s = 0; s < sonido.getNumSamples(); s += 7)
+        {
+            float espero = 0.0f;
+            for (const int i : cuales)
+            {
+                int edad = cola;
+                for (int paso = 0; paso < pasos; ++paso)
+                    if (ocho.patrones[0].leer (i, paso).prendido)
+                        for (const int v : { 0, vuelta })
+                            if (const int e = s + v - paso * compas / 16; e >= 0)
+                                edad = juce::jmin (edad, e);
+                espero += volumen (i) * cae (edad);
+            }
+            mal += std::abs (sonido.getSample (0, s) - espero) < 0.0005f ? 0 : 1;
+        }
+        return mal;
+    };
+
+    revisar (ocho.capturar().isNotEmpty() && ! ocho.captura.enCurso(), "captura un patron vacio");
+
+    for (const int pasos : { 16, 32, 64 })
+    {
+        const auto que = juce::String (pasos) + " pasos en el bus: ";
+        ocho.patrones[0].numPasos = pasos;
+
+        for (int i = 0; i < numPistas; ++i)
+            for (int s = 0; s < 64; ++s)
+                ocho.patrones[0].escribir (i, s, { i != 5 && s < pasos && (s + i) % (4 + i) == 0, 100, 100, motor::Redoble::ninguno });
+
+        poner (ocho, OchoProcessor::id ("mute", 6).toRawUTF8(), 1.0f);
+        reloj = 0;
+        ultimo.fill (-cola);
+        cabezal.tocando = true;
+        revisar (ocho.capturar().isEmpty(), que + "no empieza");
+        correr (20000, nunca);
+        revisar (ocho.captura.avance().startsWith (ocho.nombreDePista (0) + ", 1 de 7"), que + "avance: " + ocho.captura.avance());
+        if (pasos == 32)
+            fotoDeAudio (ocho, carpeta.getChildFile ("audio-bus-grabando.png"));
+        sonaron.clear();
+        correr (compas / 2, nunca);
+        revisar (sonaron.size() == 1 && sonaron.count (0) == 1, que + "no toca una sola");
+        correr ((juce::int64) 200 * compas, acabo);
+        revisar (ocho.captura.comoVa() == Captura::lista, que + "no acabo: " + ocho.captura.porQueFallo());
+
+        for (int i = 0; i < numPistas; ++i)
+        {
+            const auto& p = ocho.captura.pista (i, 0);
+            const bool va = i != 5 && i != 6;
+            revisar (p.hay() == va, que + "pista de mas o de menos: " + juce::String (i));
+            if (va)
+                revisar (malas (p.sonido, pasos, { i }) == 0 && p.nombre == ocho.nombreDePista (i), que + "no trae solo lo suyo: " + juce::String (i) + ", malas " + juce::String (malas (p.sonido, pasos, { i })));
+        }
+
+        // El de todo junto es lo que sono en el bus.
+        juce::WavAudioFormat wav;
+        juce::AudioBuffer<float> junto;
+        const auto ruta = ocho.captura.archivoDeTodoJunto (0);
+        if (const std::unique_ptr<juce::AudioFormatReader> l (ruta.isEmpty() ? nullptr : wav.createReaderFor (juce::File (ruta[0]).createInputStream().release(), true)); l != nullptr)
+        {
+            junto.setSize (2, (int) l->lengthInSamples);
+            l->read (&junto, 0, junto.getNumSamples(), 0, true, true);
+        }
+        revisar (malas (junto, pasos, { 0, 1, 2, 3, 4, 7 }) == 0, que + "todo junto");
+        revisar (ocho.captura.archivosDeTodas (0).size() == 6, que + "archivos");
+
+        // Al acabar vuelven a sonar todas.
+        sonaron.clear();
+        correr (4 * compas, nunca);
+        revisar (sonaron.size() == 6, que + "no regresan las demas");
+        cabezal.tocando = false;
+        correr (5000, nunca);
+
+        if (pasos == 32)
+            fotoDeAudio (ocho, carpeta.getChildFile ("audio-bus.png"));
+    }
+
+    // Stop y un brinco a la mitad: repite la que iba y las demas salen bien.
+    ocho.patrones[0].numPasos = 32;
+    for (int i = 0; i < numPistas; ++i)
+        for (int s = 0; s < 64; ++s)
+            ocho.patrones[0].escribir (i, s, { (i == 0 || i == 3) && s % (4 + i) == 0, 100, 100, motor::Redoble::ninguno });
+    reloj = 0;
+    ultimo.fill (-cola);
+    cabezal.tocando = true;
+    ocho.capturar();
+    correr (3 * compas, nunca);
+    cabezal.tocando = false;
+    correr (300000, nunca);
+    cabezal.tocando = true;
+    reloj += compas - reloj % compas;
+    correr (3 * compas, nunca);
+    reloj += 20000;
+    correr ((juce::int64) 100 * compas, acabo);
+    revisar (ocho.captura.comoVa() == Captura::lista && malas (ocho.captura.pista (0, 0).sonido, 32, { 0 }) == 0
+             && malas (ocho.captura.pista (3, 0).sonido, 32, { 3 }) == 0, "Stop y brinco en el bus: " + ocho.captura.porQueFallo());
+
+    // Cambiar de patron o cancelar: lo dice y vuelven a sonar todas.
+    ocho.capturar();
+    correr (compas, nunca);
+    poner (ocho, "patron", 1.0f);
+    correr (compas, nunca);
+    revisar (ocho.captura.comoVa() == Captura::fallo && ocho.captura.porQueFallo().contains ("patr") && ocho.captura.solo() == -1, "cambiar de patron en el bus");
+    revisar (ocho.captura.pista (0, 0).hay(), "una falla en el bus borra lo que ya tenia");
+    poner (ocho, "patron", 0.0f);
+    ocho.capturar();
+    correr (compas, nunca);
+    revisar (ocho.captura.solo() == 0, "no la deja sola");
+    ocho.captura.cancelar();
+    revisar (ocho.captura.solo() == -1 && ocho.captura.avance().isEmpty(), "cancelar la deja sola");
+
+    // Antes y despues de los efectos del mismo bus sigue siendo uno; en otro canal ya no.
+    PuenteProcessor despues, otro;
+    despues.updateTrackProperties (suyo);
+    despues.acomodarse();
+    revisar (ocho.captura.deUnaEnUna() && ocho.captura.hayPuentes (1), "antes y despues del mismo bus");
+    suyo.name = juce::String ("Kick");
+    otro.updateTrackProperties (suyo);
+    otro.acomodarse();
+    revisar (! ocho.captura.deUnaEnUna(), "con varios canales se graban juntas");
+    ocho.setPlayHead (nullptr);
+    puente.setPlayHead (nullptr);
+}
+
 // Con un segundo argumento, de 1 a 6, corre solo esa parte: asi se corren todas a la vez.
 int main (int argc, char* argv[])
 {
@@ -3091,6 +3291,8 @@ int main (int argc, char* argv[])
     {
         std::cout << "Audio al playlist" << std::endl;
         probarAudio (carpeta);
+        std::cout << "Audio con uno solo en el bus" << std::endl;
+        probarBus (carpeta);
     }
 
     if (parte == 0 || parte == 4 || parte == 5)

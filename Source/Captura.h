@@ -31,7 +31,10 @@ public:
     static bool cayoEnFL (const juce::Component& deDonde);
 
     // --- Para la ventana. Nada de esto se llama desde el hilo de audio. ---
-    void pedir();
+    // Con uno solo en el Mixer, en el bus: se graba una pista a la vez. Con varios, todas juntas.
+    struct Turno { int pista; juce::String nombre; };       // pista -1 = todas a la vez
+    bool deUnaEnUna() const;
+    void pedir (std::vector<Turno> cuales = {}, int patron = -1, int numPasos = 0);
     void cancelar();
     bool atender (juce::uint32 ahora);          // revisa cómo va; true = cambió algo
     Estado comoVa() const                       { return estado; }
@@ -41,6 +44,7 @@ public:
     bool hayPuente (int canal, int punto) const;
     bool hayPuentes (int punto) const;
     juce::String nombreDelCanal (int canal) const;
+    juce::String avance() const;                // "Kick, 1 de 8..."; vacío si no va de una en una
     const Pista& pista (int canal, int punto) const     { return pistas[(size_t) (punto * compartido::numCanales + canal)]; }
     bool sePuedeArrastrar (int punto) const;
 
@@ -53,19 +57,29 @@ public:
 
     // --- Del hilo de audio ---
     // De "posicion" a "fin" en negras desde el inicio del patrón, que da vueltas cada numPasos.
-    void avanzar (double posicion, double fin, int patron, int numPasos);
+    void avanzar (double posicion, double fin, int patron, int numPasos, double negrasPorSegundo);
+    int solo() const                            { return pistaSola.load (std::memory_order_relaxed); }     // -1 = suenan todas
     void parar();                               // Stop
 
 private:
     bool terminaron (std::uint32_t orden) const;
     void fallar (const char* porQue);
     void recoger (std::uint32_t orden);
+    void recogerTurno (std::array<Pista, compartido::numLugares>& nuevas, bool cortada);
+    void otraVez();
+    void quedoLista();
     bool escribir (const juce::AudioBuffer<float>& sonido, const juce::File& archivo) const;
 
     compartido::Memoria memoria;
     std::uint32_t yo = memoria.sirve() ? ++memoria.todo->siguiente : 0;
     std::array<Pista, compartido::numLugares> pistas;
+    std::array<Pista, compartido::numPuntos> mezcla;    // la vuelta con todas, si se grabó aparte
     std::array<juce::File, compartido::numPuntos> juntos;
+    std::vector<Turno> turnos;
+    std::array<Pista, compartido::numLugares> porTurno;
+    std::array<Pista, compartido::numPuntos> mezclaPorTurno;
+    size_t turno = 0;
+    int intentos = 0;
     juce::File carpetaDeEsta;
     juce::String motivo;
     Estado estado = nada;
@@ -75,7 +89,12 @@ private:
 
     std::atomic<bool> activa { false };
     std::atomic<std::uint32_t> participan { 0 };        // un bit por lugar
+    std::atomic<bool> porTurnos { false }, cambioElPatron { false };
+    std::atomic<int> pistaSola { -1 }, patronDeTurnos { -1 }, pasosDeTurnos { 0 };
+    std::atomic<double> segundosPorTurno { 0.0 };
 
     // Solo del hilo de audio.
     int patronArmado = -1, pasosArmados = 0;
+    std::uint32_t ordenDeEspera = 0;
+    double esperaDesde = 0.0;
 };

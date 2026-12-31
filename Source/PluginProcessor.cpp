@@ -258,13 +258,14 @@ void OchoProcessor::tocarBloque (juce::MidiBuffer& midi, int muestras)
 void OchoProcessor::leerAjustes()
 {
     ajustes.humano = valor (pHumano);
+    const int sola = captura.solo();
 
     for (size_t i = 0; i < (size_t) numPistas; ++i)
     {
         auto& pista = ajustes.pistas[i];
         pista.swing = valor (pSwing[i]);
         pista.dinamica = (motor::Dinamica) (int) valor (pDinamica[i]);
-        pista.mute = valor (pMute[i]) > 0.5f;
+        pista.mute = valor (pMute[i]) > 0.5f || (sola >= 0 && sola != (int) i);
         pista.tipo = (motor::Tipo) tipos[i].load (std::memory_order_relaxed);
         pista.nota = notas[i].load (std::memory_order_relaxed);
     }
@@ -332,7 +333,8 @@ void OchoProcessor::tocarLibre (juce::MidiBuffer& midi, double ppq, double negra
     avanzar (muestras);
     finPpq = ppq + muestras * negrasPorMuestra;
     captura.avanzar (posicion, posicion + muestras * negrasPorMuestra, patron,
-                     juce::jlimit (1, motor::maxPasos, patrones[(size_t) patron].numPasos.load (std::memory_order_relaxed)));
+                     juce::jlimit (1, motor::maxPasos, patrones[(size_t) patron].numPasos.load (std::memory_order_relaxed)),
+                     negrasPorMuestra * getSampleRate());
 }
 
 void OchoProcessor::tocarCancion (juce::MidiBuffer& midi, double negrasPorMuestra, int muestras)
@@ -435,9 +437,11 @@ int OchoProcessor::pistaDePad (const juce::MidiMessage& mensaje)
         return -1;
     }
 
+    const int sola = captura.solo();        // un pad se colaría en el audio de otra pista
+
     for (size_t i = 0; i < pads.size(); ++i)
         if (pads[i].load (std::memory_order_relaxed) == mensaje.getNoteNumber())
-            return valor (pMute[i]) > 0.5f ? -1 : (int) i;
+            return valor (pMute[i]) > 0.5f || (sola >= 0 && sola != (int) i) ? -1 : (int) i;
 
     if (mensaje.getNoteNumber() < notaDelPatronA)
         padSuelto = true;
@@ -733,7 +737,34 @@ juce::String OchoProcessor::capturar()
     if ((int) valor (pModo) == cancion)
         return txt ("Pon el plugin en Libre para capturar: en Canción solo suena donde hay notas.");
 
-    captura.pedir();
+    if (captura.deUnaEnUna())
+    {
+        const int patron = numPatronElegido();
+        const auto& suyo = patrones[(size_t) patron];
+        const int pasos = juce::jlimit (1, motor::maxPasos, suyo.numPasos.load());
+        std::vector<Captura::Turno> turnos;
+
+        for (int i = 0; i < numPistas; ++i)
+        {
+            bool golpea = false;
+
+            for (int s = 0; s < pasos; ++s)
+                golpea = golpea || suyo.leer (i, s).prendido;
+
+            if (golpea && valor (pMute[(size_t) i]) < 0.5f)
+                turnos.push_back ({ i, nombreDePista (i) });
+        }
+
+        if (turnos.empty())
+            return txt ("Este patrón no tiene golpes que capturar.");
+
+        if (turnos.size() > 1)
+            turnos.push_back ({ -1, "Todo junto" });
+
+        captura.pedir (std::move (turnos), patron, pasos);
+    }
+    else
+        captura.pedir();
 
     if (captura.enCurso())
         startTimerHz (30);      // funciona aunque la ventana esté cerrada

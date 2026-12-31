@@ -571,8 +571,12 @@ private:
             return aviso;
 
         if (! captura.hayPuentes (punto) && ! captura.sePuedeArrastrar (punto))
-            return txt (punto == 0 ? "Falta poner Omni Drum Audio en la primera ranura de cada canal del Mixer."
-                                   : "Falta poner Omni Drum Audio en la última ranura de cada canal, después de tus efectos.");
+            return txt (! captura.hayPuentes (1 - punto) ? "Falta Omni Drum Audio: pon uno en tu bus de baterías, en el Mixer."
+                        : punto == 0 ? "Para el audio limpio, pon otro Omni Drum Audio en la primera ranura, antes de tus efectos."
+                                     : "Para el audio con efectos, pon otro Omni Drum Audio en la última ranura, después de ellos.");
+
+        if (const auto va = captura.avance(); va.isNotEmpty() && ocho.pasoActual >= 0)
+            return "Grabando " + va + ". No le des Stop.";
 
         switch (captura.comoVa())
         {
@@ -595,7 +599,8 @@ private:
     void pintarFila (juce::Graphics& g, int canal) const
     {
         const auto& p = ocho.captura.pista (canal, punto);
-        const bool hay = ocho.captura.hayPuente (canal, punto);
+        const bool deUna = ocho.captura.deUnaEnUna();
+        const bool hay = deUna ? ocho.captura.hayPuentes (punto) : ocho.captura.hayPuente (canal, punto);
         const auto r = fila (canal);
         const auto tono = color::pistas[canal];
         g.setColour (p.suena() ? color::huecoClaro : color::hueco.withAlpha (hay ? 1.0f : 0.45f));
@@ -608,7 +613,7 @@ private:
         g.fillRoundedRectangle (r.toFloat().withWidth (4.0f), 2.0f);
         g.setColour (color::texto);
         g.setFont (letra (14.0f, true));
-        g.drawText (p.hay() ? p.nombre : ocho.captura.nombreDelCanal (canal), r.getX() + 14, r.getY(), 150, r.getHeight(), juce::Justification::centredLeft);
+        g.drawText (p.hay() ? p.nombre : deUna ? ocho.nombreDePista (canal) : ocho.captura.nombreDelCanal (canal), r.getX() + 14, r.getY(), 150, r.getHeight(), juce::Justification::centredLeft);
 
         if (! p.hay())
             return;

@@ -7,12 +7,24 @@ namespace
 constexpr double segundosQueCaben = 30.0;       // 4 compases a 32 bpm
 constexpr double margen = 0.25;                 // negras
 constexpr juce::uint32 esperaALosDemas = 1000;  // ms
+constexpr double segundosDeCola = 3.0;          // para que se apague la pista anterior
+constexpr const char* seCorto = "FL brincó o cambió de tempo mientras capturaba. Pica Capturar otra vez.";
 }
 
 using compartido::numCanales;
 using compartido::numLugares;
 
-void Captura::pedir()
+bool Captura::deUnaEnUna() const
+{
+    int canales = 0;
+
+    for (int i = 0; i < numCanales; ++i)
+        canales += hayPuente (i, compartido::limpio) || hayPuente (i, compartido::conEfectos) ? 1 : 0;
+
+    return canales == 1;
+}
+
+void Captura::pedir (std::vector<Turno> cuales, int patron, int numPasos)
 {
     cancelar();
 
@@ -45,7 +57,7 @@ void Captura::pedir()
 
     if (quienes == 0)
     {
-        fallar ("Falta Omni Drum Audio en los canales del Mixer.");
+        fallar ("Falta Omni Drum Audio en tu bus de baterías, en el Mixer.");
         return;
     }
 
@@ -57,6 +69,17 @@ void Captura::pedir()
         return;
     }
 
+    turnos = std::move (cuales);
+    turno = 0;
+    intentos = 0;
+    porTurno = {};
+    mezclaPorTurno = {};
+    patronDeTurnos = patron;
+    pasosDeTurnos = numPasos;
+    cambioElPatron = false;
+    segundosPorTurno = 0.0;
+    pistaSola = turnos.empty() ? -1 : turnos.front().pista;
+    porTurnos = ! turnos.empty();
     participan = quienes;
     ordenVista = ++memoria.todo->orden;
     estado = esperando;
@@ -70,6 +93,9 @@ void Captura::cancelar()
         ++memoria.todo->orden;      // los del Mixer dejan la que llevaban
         memoria.todo->capturador = 0;
     }
+
+    porTurnos = false;
+    pistaSola = -1;
 
     if (enCurso())
         estado = nada;
@@ -95,12 +121,26 @@ bool Captura::terminaron (std::uint32_t orden) const
 
 // Los del Mixer solo ven los compases de FL, no en cuál va nuestro patrón: por eso se arma en el
 // compás de antes de que el patrón vuelva a empezar, lejos de las orillas.
-void Captura::avanzar (double posicion, double fin, int patron, int numPasos)
+void Captura::avanzar (double posicion, double fin, int patron, int numPasos, double negrasPorSegundo)
 {
     if (! activa)
         return;
 
     const auto orden = memoria.todo->orden.load();
+    const bool deUna = porTurnos;
+
+    // Los turnos se hicieron para ese patrón: con otro saldrían revueltos.
+    if (deUna && (patron != patronDeTurnos || numPasos != pasosDeTurnos))
+    {
+        cambioElPatron = true;
+        return;
+    }
+
+    if (orden != ordenDeEspera)
+    {
+        ordenDeEspera = orden;
+        esperaDesde = posicion;
+    }
 
     if (memoria.todo->armada.load() == orden)
     {
@@ -113,6 +153,16 @@ void Captura::avanzar (double posicion, double fin, int patron, int numPasos)
 
     const double largo = numPasos * 0.25;
     const double otraVuelta = (std::floor (posicion / largo) + 1.0) * largo;
+
+    // Le toca a otra pista: que antes se apague la cola de la que sonaba.
+    if (deUna)
+    {
+        const double cola = segundosDeCola * negrasPorSegundo;
+        segundosPorTurno = (std::ceil (cola / largo) + 1.0) * largo / negrasPorSegundo;
+
+        if (otraVuelta - esperaDesde < cola)
+            return;
+    }
 
     if (otraVuelta - posicion < compartido::negrasPorCompas - margen && otraVuelta - fin > margen)
     {
@@ -128,6 +178,7 @@ void Captura::parar()
     if (! activa)
         return;
 
+    ordenDeEspera = 0;
     const auto orden = memoria.todo->orden.load();
 
     if (memoria.todo->armada.load() == orden && ! terminaron (orden))
@@ -138,6 +189,12 @@ bool Captura::atender (juce::uint32 ahora)
 {
     if (! enCurso())
         return false;
+
+    if (cambioElPatron)
+    {
+        fallar ("Cambiaste de patrón mientras capturaba. Pica Capturar otra vez.");
+        return true;
+    }
 
     const auto orden = memoria.todo->orden.load();
 
@@ -219,18 +276,106 @@ void Captura::recoger (std::uint32_t orden)
         p.pico = p.sonido.getMagnitude (0, muestras);
     }
 
-    if (cortada || larga)
+    if (larga)
     {
-        fallar (larga ? "El patrón dura demasiado con este tempo: ponlo de menos compases."
-                      : "FL brincó o cambió de tempo mientras capturaba. Pica Capturar otra vez.");
+        fallar ("El patrón dura demasiado con este tempo: ponlo de menos compases.");
+        return;
+    }
+
+    if (porTurnos)
+    {
+        recogerTurno (nuevas, cortada);
+        return;
+    }
+
+    if (cortada)
+    {
+        fallar (seCorto);
         return;
     }
 
     pistas = std::move (nuevas);
+    mezcla = {};
+    quedoLista();
+}
+
+void Captura::otraVez()
+{
+    ordenVista = ++memoria.todo->orden;
+    estado = esperando;
+}
+
+void Captura::recogerTurno (std::array<Pista, numLugares>& nuevas, bool cortada)
+{
+    // Son muchas vueltas: por un brinco se repite esta y no se pierden las demás.
+    if (cortada)
+    {
+        if (++intentos > 3)
+            fallar (seCorto);
+        else
+            otraVez();
+
+        return;
+    }
+
+    const auto& t = turnos[turno];
+    std::uint32_t contestaron = 0;
+
+    for (int i = 0; i < numLugares; ++i)
+    {
+        auto& p = nuevas[(size_t) i];
+
+        if (! p.hay())
+            continue;
+
+        contestaron |= 1u << i;
+        p.nombre = t.nombre;
+        const int punto = i / numCanales;
+        const auto& primera = turnos.front().pista < 0 ? mezclaPorTurno[(size_t) punto]
+                                                       : porTurno[(size_t) (punto * numCanales + turnos.front().pista)];
+
+        if (primera.hay() && primera.sonido.getNumSamples() != p.sonido.getNumSamples())
+        {
+            fallar (seCorto);       // cambió el tempo entre una y otra
+            return;
+        }
+
+        (t.pista < 0 ? mezclaPorTurno[(size_t) punto] : porTurno[(size_t) (punto * numCanales + t.pista)]) = std::move (p);
+    }
+
+    participan = contestaron;       // a uno apagado no se le espera en cada turno
+    intentos = 0;
+
+    if (++turno < turnos.size())
+    {
+        pistaSola = turnos[turno].pista;
+        otraVez();
+        return;
+    }
+
+    pistas = std::move (porTurno);
+    mezcla = std::move (mezclaPorTurno);
+    porTurno = {};
+    mezclaPorTurno = {};
+    quedoLista();
+}
+
+void Captura::quedoLista()
+{
     juntos = {};
     carpetaDeEsta = carpeta.getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S"), {}, true);
     cancelar();
     estado = lista;
+}
+
+juce::String Captura::avance() const
+{
+    if (! porTurnos || turno >= turnos.size())
+        return {};
+
+    const auto faltan = juce::roundToInt ((double) (turnos.size() - turno) * segundosPorTurno.load());
+    return turnos[turno].nombre + ", " + juce::String (turno + 1) + " de " + juce::String (turnos.size())
+         + (faltan > 0 ? ". Faltan unos " + juce::String (faltan) + " segundos" : juce::String());
 }
 
 //==============================================================================
@@ -349,7 +494,13 @@ juce::StringArray Captura::archivoDeTodoJunto (int punto)
     {
         juce::AudioBuffer<float> suma;
 
-        for (int i = 0; i < numCanales; ++i)
+        // Lo que sonó en el bus. Sumar las pistas no da igual si trae un compresor.
+        const auto& aparte = mezcla[(size_t) punto];
+
+        if (aparte.hay())
+            suma.makeCopyOf (aparte.sonido);
+
+        for (int i = 0; i < numCanales && ! aparte.hay(); ++i)
         {
             const auto& p = pista (i, punto);
 
