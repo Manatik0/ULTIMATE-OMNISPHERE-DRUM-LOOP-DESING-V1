@@ -1,3 +1,6 @@
 JUCE/
 build/
 .vs/
+
+# Resúmenes de los chats: no se publican
+handoff-*.md
