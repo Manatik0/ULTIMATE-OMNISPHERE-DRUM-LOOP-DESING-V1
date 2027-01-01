@@ -177,6 +177,9 @@ public:
     juce::AudioProcessorValueTreeState parametros;
     std::array<motor::Patron, numPatrones> patrones;
     juce::File carpetaDePatrones, carpetaDeOmnisphere;
+    juce::File carpetaEscogida;                 // el archivo que dice dónde está Omnisphere, si se escogió a mano
+    void buscarOmnisphere (const juce::File& normal);
+    juce::String usarCarpeta (const juce::File& escogida);      // vacío = ahí están los sonidos
     Captura captura;
 
     std::atomic<int> pasoActual { -1 };         // -1 = detenido

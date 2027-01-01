@@ -331,6 +331,48 @@ juce::File carpetaDeFabrica()
                .getChildFile ("Spectrasonics").getChildFile ("STEAM").getChildFile ("Omnisphere");
 }
 
+juce::File carpetaDesde (const juce::File& escogida)
+{
+    if (escogida == juce::File())
+        return {};
+
+    const auto traeSonidos = [] (const juce::File& omnisphere)
+    {
+        return omnisphere.getChildFile ("Settings Library").getChildFile ("Patches").getChildFile ("Factory")
+                         .getNumberOfChildFiles (juce::File::findFiles, "*.db") > 0;
+    };
+
+    // Si no hay una carpeta STEAM, getLinkedTarget sigue "STEAM.lnk". Pero con el .lnk mismo
+    // regresa la ruta del .lnk y no adonde lleva: ese se lee con getNativeLinkedTarget.
+    const auto seguir = [] (const juce::File& cual)
+    {
+        if (cual.isDirectory())
+            return cual;
+
+        const auto destino = cual.isShortcut() ? cual.getNativeLinkedTarget() : juce::String();
+        return juce::File::isAbsolutePath (destino) ? juce::File (destino) : cual.getLinkedTarget();
+    };
+
+    const auto dentro = [&seguir] (const juce::File& carpeta, const char* nombre) { return seguir (carpeta.getChildFile (nombre)); };
+    const auto base = seguir (escogida);
+
+    for (const auto& omnisphere : { base, dentro (base, "Omnisphere"), dentro (dentro (base, "STEAM"), "Omnisphere"),
+                                    dentro (dentro (dentro (base, "Spectrasonics"), "STEAM"), "Omnisphere") })
+        if (traeSonidos (omnisphere))
+            return omnisphere;
+
+    return {};
+}
+
+juce::File buscarCarpeta (const juce::File& deFabrica, const juce::File& escogida)
+{
+    for (const auto& donde : { escogida, deFabrica, deFabrica.getParentDirectory() })
+        if (const auto encontrada = carpetaDesde (donde); encontrada != juce::File())
+            return encontrada;
+
+    return deFabrica;
+}
+
 juce::File archivoDeLista (const juce::File& omnisphere)
 {
     return omnisphere.getChildFile ("Settings Library").getChildFile ("Presets").getChildFile ("MIDI Learn")

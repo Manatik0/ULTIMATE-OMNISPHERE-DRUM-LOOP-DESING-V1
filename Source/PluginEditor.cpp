@@ -824,6 +824,7 @@ public:
         poner (todas, "Todas", [this] { marcar (true); });
         poner (ninguna, "Ninguna", [this] { marcar (false); });
         poner (verPasos, {}, [this] { abrirPasos(); });
+        poner (buscar, "Buscar la carpeta STEAM", [this] { buscarCarpeta(); });
         poner (listo, "Listo", [this]
         {
             const bool escogio = ! ocho.libreriasElegidas().isEmpty();
@@ -859,6 +860,8 @@ public:
         nuevos.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
         yaLaAbri.setColour (juce::TextButton::buttonColourId, color::acento);
         yaLaAbri.setColour (juce::TextButton::textColourOffId, color::fondo);
+        buscar.setColour (juce::TextButton::buttonColourId, color::acento);
+        buscar.setColour (juce::TextButton::textColourOffId, color::fondo);
         verPasos.setColour (juce::TextButton::buttonColourId, color::panel);
     }
 
@@ -969,6 +972,8 @@ public:
         {
             linea (txt ("No aparecen las librerías de Omnisphere en:"), color::texto, 14.0f, false, 24);
             linea (ocho.carpetaDeOmnisphere.getFullPathName(), color::tenue, 13.0f, false, 24);
+            linea (aviso.isNotEmpty() ? aviso : txt ("Si la carpeta STEAM está en otro disco, búscala aquí. Solo se hace una vez."),
+                   aviso.isNotEmpty() ? color::alerta : color::texto, 14.0f, false, 24);
             return;
         }
 
@@ -1013,6 +1018,7 @@ public:
         ninguna.setBounds (derecha - 84, 14, 84, 25);
         todas.setBounds (derecha - 84 - 8 - 84, 14, 84, 25);
         verPasos.setBounds (margen, abajo, 206, 28);
+        buscar.setBounds (margen, abajo, 206, 28);
         listo.setBounds (derecha - 140 - 8 - 84, abajo, 84, 28);
         nuevos.setBounds (derecha - 140, abajo, 140, 28);
         ahoraNo.setBounds (derecha - 130 - 8 - 96, abajo, 96, 28);
@@ -1045,6 +1051,8 @@ private:
         todas.setVisible (hay);
         ninguna.setVisible (hay);
         nuevos.setVisible (hay);
+        buscar.setVisible (! pasos && librerias.isEmpty());
+        verPasos.setVisible (false);        // contar dice si va
         listo.setVisible (! pasos);
         ahoraNo.setVisible (pasos);
         yaLaAbri.setVisible (pasos);
@@ -1065,6 +1073,17 @@ private:
         setVisible (true);
         toFront (false);
         repaint();
+    }
+
+    void buscarCarpeta()
+    {
+        buscador = std::make_unique<juce::FileChooser> (txt ("Escoge la carpeta STEAM de Omnisphere"), ocho.carpetaDeOmnisphere.getParentDirectory());
+        buscador->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                               [este = juce::Component::SafePointer<PanelDeLibrerias> (this)] (const juce::FileChooser& cual)
+        {
+            if (este != nullptr && cual.getResult() != juce::File())
+                este->abrir (este->ocho.usarCarpeta (cual.getResult()));
+        });
     }
 
     void llenar()
@@ -1179,7 +1198,8 @@ private:
 
     OchoProcessor& ocho;
     juce::OwnedArray<juce::TextButton> librerias;
-    juce::TextButton todas, ninguna, verPasos, listo, nuevos, ahoraNo, yaLaAbri;
+    juce::TextButton todas, ninguna, verPasos, buscar, listo, nuevos, ahoraNo, yaLaAbri;
+    std::unique_ptr<juce::FileChooser> buscador;
     std::vector<Grupo> grupos;
     std::shared_ptr<const sonidos::Lista> previa;       // lo que hay para sus pistas, aunque Omnisphere no lo traiga
     juce::String aviso, cuenta, nota;

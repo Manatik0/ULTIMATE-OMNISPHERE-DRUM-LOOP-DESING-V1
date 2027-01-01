@@ -139,7 +139,9 @@ OchoProcessor::OchoProcessor()
     carpetaDePatrones = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                             .getChildFile ("Ultimate Omni Drum Design").getChildFile ("Patrones");
     captura.carpeta = carpetaDePatrones.getSiblingFile ("Audio");
-    carpetaDeOmnisphere = sonidos::carpetaDeFabrica();
+    carpetaEscogida = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                          .getChildFile ("Ultimate Omni Drum Design").getChildFile ("Omnisphere.txt");
+    buscarOmnisphere (sonidos::carpetaDeFabrica());
     startTimerHz (vecesPorSegundo);
 }
 
@@ -1124,6 +1126,30 @@ juce::String OchoProcessor::deshacer()
 }
 
 //==============================================================================
+void OchoProcessor::buscarOmnisphere (const juce::File& normal)
+{
+    const auto guardada = carpetaEscogida.loadFileAsString().trim();
+    carpetaDeOmnisphere = sonidos::buscarCarpeta (normal, juce::File::isAbsolutePath (guardada) ? juce::File (guardada) : juce::File());
+    todosLosSonidos.clear();
+}
+
+juce::String OchoProcessor::usarCarpeta (const juce::File& escogida)
+{
+    const auto encontrada = sonidos::carpetaDesde (escogida);
+
+    if (encontrada == juce::File())
+        return txt ("Ahí no están los sonidos de Omnisphere. Escoge la carpeta STEAM.");
+
+    carpetaDeOmnisphere = encontrada;
+    todosLosSonidos.clear();
+
+    // Es de la PC y no de la rola: vale para todas.
+    if (! carpetaEscogida.getParentDirectory().createDirectory() || ! carpetaEscogida.replaceWithText (encontrada.getFullPathName()))
+        return txt ("Ya la encontré, pero no se pudo guardar: la próxima vez hay que escogerla otra vez.");
+
+    return {};
+}
+
 const sonidos::Catalogo& OchoProcessor::catalogo()
 {
     if (todosLosSonidos.empty())
@@ -1246,6 +1272,8 @@ bool OchoProcessor::faltanLosPasos() const
 bool OchoProcessor::escribirLista (const sonidos::Lista& cual)
 {
     const auto archivo = sonidos::archivoDeLista (carpetaDeOmnisphere);
+
+    archivo.getParentDirectory().createDirectory();     // en otra PC puede no estar
 
     if (! archivo.replaceWithText (cual.texto(), false, false, "\n"))
         return false;

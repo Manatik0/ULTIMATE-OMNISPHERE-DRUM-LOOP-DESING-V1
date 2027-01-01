@@ -31,6 +31,12 @@ struct Sonido
 using Catalogo = std::vector<Sonido>;
 
 juce::File carpetaDeFabrica();
+// La de Omnisphere a partir de la que se escoja: ella misma, STEAM, la que los trae o un acceso
+// directo a cualquiera. Un File vacío = ahí no están los sonidos.
+juce::File carpetaDesde (const juce::File& escogida);
+// La que se escogió a mano, la de fábrica o, si movieron STEAM a otro disco, adonde lleva su
+// acceso directo. Si no aparece ninguna, la de fábrica.
+juce::File buscarCarpeta (const juce::File& deFabrica, const juce::File& escogida);
 Catalogo leerCatalogo (const juce::File& omnisphere);
 juce::StringArray libreriasDe (const Catalogo& catalogo);
 const juce::StringArray& gruposDeOtro();    // voces, teclas, pads... para el menú de las pistas de Otro

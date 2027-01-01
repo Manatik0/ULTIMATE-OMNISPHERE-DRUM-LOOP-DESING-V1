@@ -255,6 +255,79 @@ void probarClics (const juce::File& archivo)
 }
 
 // Una pista que pega junto con otra, con su propio sonido, en un solo patron.
+void armarOmnisphere (const juce::File& carpeta);
+
+// Omnisphere deja mover STEAM a otro disco: en su lugar queda un acceso directo, o nada.
+void probarCarpeta (const juce::File& carpeta)
+{
+    const auto aqui = carpeta.getChildFile ("carpetas");
+    aqui.deleteRecursively();
+    const auto conSonidos = [&aqui] (const juce::String& donde)
+    {
+        const auto omnisphere = aqui.getChildFile (donde);
+        const auto db = omnisphere.getChildFile ("Settings Library/Patches/Factory/Una.db");
+        db.create();
+        return omnisphere;
+    };
+
+    const auto otro = conSonidos ("otro disco/STEAM/Omnisphere"), normal = conSonidos ("normal/Spectrasonics/STEAM/Omnisphere");
+    const auto movida = aqui.getChildFile ("movida/Spectrasonics/STEAM/Omnisphere"), perdida = aqui.getChildFile ("perdida/Spectrasonics/STEAM/Omnisphere");
+    const auto enlace = aqui.getChildFile ("movida/Spectrasonics/STEAM.lnk");
+    enlace.getParentDirectory().createDirectory();
+    perdida.getParentDirectory().createDirectory();
+    revisar (otro.getParentDirectory().createShortcut ("STEAM", enlace) && enlace.existsAsFile(), "no se hizo el acceso directo de la prueba");
+
+    revisar (sonidos::buscarCarpeta (normal, {}) == normal, "ya no usa la carpeta de fabrica");
+    // El acceso directo da la ruta larga y la de la prueba puede venir corta (MIPC~1).
+    const auto esOtro = [&otro] (const juce::File& cual) { return cual.isDirectory() && cual.getFileIdentifier() == otro.getFileIdentifier(); };
+    revisar (esOtro (sonidos::buscarCarpeta (movida, {})), "no sigue el acceso directo de STEAM: " + sonidos::buscarCarpeta (movida, {}).getFullPathName());
+    revisar (sonidos::buscarCarpeta (perdida, {}) == perdida, "inventa una carpeta");
+    revisar (sonidos::buscarCarpeta (perdida, otro) == otro && sonidos::buscarCarpeta (normal, otro) == otro, "no respeta la escogida");
+    revisar (sonidos::buscarCarpeta (normal, perdida) == normal, "se queda con una escogida que ya no esta");
+
+    for (const auto& escogida : { otro, otro.getParentDirectory(), otro.getParentDirectory().getParentDirectory(), enlace })
+        revisar (esOtro (sonidos::carpetaDesde (escogida)), "no la encuentra desde " + escogida.getFullPathName());
+
+    revisar (sonidos::carpetaDesde (aqui.getChildFile ("normal")) == normal, "no la encuentra desde la que trae Spectrasonics");
+    revisar (sonidos::carpetaDesde (perdida) == juce::File() && sonidos::carpetaDesde ({}) == juce::File(), "acepta una carpeta sin sonidos");
+
+    // Sin encontrarla, la ventana ofrece buscarla; al escogerla quedan sus librerias, tambien para la siguiente rola.
+    const auto deVerdad = aqui.getChildFile ("de verdad/STEAM/Omnisphere");
+    armarOmnisphere (deVerdad);
+    OchoProcessor ocho;
+    ocho.carpetaEscogida = aqui.getChildFile ("ajustes/Omnisphere.txt");
+    ocho.buscarOmnisphere (perdida);
+    revisar (ocho.catalogo().empty() && ocho.carpetaDeOmnisphere == perdida, "encontro sonidos donde no hay");
+
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+        auto* buscar = buscarBoton (*ventana, "Buscar la carpeta STEAM");
+        revisar (buscar != nullptr && buscar->isVisible() && buscar->getParentComponent()->isVisible(), "no ofrece buscar la carpeta");
+        guardarFoto (ventana->createComponentSnapshot (ventana->getLocalBounds(), true, 1.5f), carpeta.getChildFile ("sin-steam.png"));
+    }
+
+    revisar (ocho.usarCarpeta (perdida).isNotEmpty() && ocho.carpetaDeOmnisphere == perdida && ! ocho.carpetaEscogida.exists(), "acepto una carpeta sin sonidos");
+    revisar (ocho.usarCarpeta (deVerdad.getParentDirectory()).isEmpty() && ocho.carpetaDeOmnisphere == deVerdad && ! ocho.catalogo().empty(), "no uso la carpeta escogida");
+
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ventana (ocho.createEditor());
+        auto* buscar = buscarBoton (*ventana, "Buscar la carpeta STEAM");
+        auto* una = buscarBoton (*ventana, "Todas");
+        revisar (buscar != nullptr && ! buscar->isVisible(), "sigue pidiendo la carpeta");
+        revisar (una != nullptr && una->isVisible() && una->getParentComponent()->isVisible(), "no ensena las librerias que encontro");
+    }
+
+    OchoProcessor luego;
+    luego.carpetaEscogida = ocho.carpetaEscogida;
+    luego.buscarOmnisphere (perdida);
+    revisar (luego.carpetaDeOmnisphere == deVerdad && ! luego.catalogo().empty(), "no se acuerda de la carpeta en otra rola");
+
+    // La carpeta de MIDI Learn puede no estar: la hace.
+    sonidos::archivoDeLista (deVerdad).getParentDirectory().deleteRecursively();
+    luego.elegirLibrerias ({ "Uno" });
+    revisar (luego.hacerLista().isEmpty() && sonidos::archivoDeLista (deVerdad).existsAsFile(), "no guarda la lista si falta su carpeta");
+}
+
 void probarCapas (const juce::File& carpeta)
 {
     using motor::Paso;
@@ -4081,6 +4154,9 @@ int main (int argc, char* argv[])
         std::cout << "Sonidos de Omnisphere e instrumentos" << std::endl;
         fotoDeDibujos (carpeta.getChildFile ("dibujos.png"));
         probarSonidos (carpeta);
+
+        std::cout << "STEAM en otro disco" << std::endl;
+        probarCarpeta (carpeta);
 
         std::cout << "Clics en la cuadricula" << std::endl;
         probarClics (carpeta.getChildFile ("panel.png"));

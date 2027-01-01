@@ -46,7 +46,7 @@ Close FL Studio before the last step. It asks for administrator permission and c
 2. In the plugin's wrapper settings, set the MIDI **Output port** to a number you are not using, for example 20.
 3. In Omnisphere's wrapper settings, set the MIDI **Input port** to the same number.
 4. In Omnisphere, leave Live Mode and Stack Mode off.
-5. In the plugin, click *Escoge tus librerías*, choose your libraries and follow the steps on screen. Once per project, they ask you to load a MIDI Learn template in Omnisphere.
+5. In the plugin, click *Escoge tus librerías*, choose your libraries and follow the steps on screen. If you moved Omnisphere's STEAM folder and your libraries do not show up, click *Buscar la carpeta STEAM* and choose it. Once per project, they ask you to load a MIDI Learn template in Omnisphere.
 6. Press *Nuevos sonidos*, then *Nuevo ritmo*, and hit Play.
 
 ## Questions, ideas and help
