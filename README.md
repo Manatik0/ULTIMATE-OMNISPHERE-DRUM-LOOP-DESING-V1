@@ -55,6 +55,12 @@ Questions, bug reports and ideas are all welcome. Please [open an issue](https:/
 
 Want to help improve it? Open an issue to say what you would like to work on, or send a pull request.
 
+## License
+
+Copyright (C) 2026 Manatik0. Released under the [GNU Affero General Public License v3.0](LICENSE). You can use it, change it and share it. If you distribute a modified version, you must share its source code under the same license.
+
+Built with [JUCE](https://juce.com).
+
 ---
 
 This is an independent project. It is not affiliated with or endorsed by Spectrasonics or Image-Line. Omnisphere and FL Studio are trademarks of their respective owners.
